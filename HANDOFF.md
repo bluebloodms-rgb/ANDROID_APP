@@ -294,6 +294,12 @@ Lower-risk cleanups, any time:
   stretches over neighbours. Use foundation `BasicTextField` with an explicit background box.
 - CameraX calls must stay on the **main thread**.
 - material3/animation/compose deps must share one BOM version.
+- **Pinned dependency versions hide newer APIs.** material3 1.2.1 (BOM 2024.05.00) has
+  `SnackbarHost`/`SnackbarHostState` but **no `rememberSnackbarHostState()`** (added in 1.3.x) —
+  use `remember { SnackbarHostState() }`. Likewise media3 1.2.1 has no top-level
+  `LiveConfiguration`/`setLiveConfiguration` (it is nested under `MediaItem.LiveConfiguration`)
+  and `DefaultLoadControl.Builder.setBufferDurationsMs` takes exactly 4 args. Before using an API,
+  confirm it exists in the pinned version rather than in current docs.
 - pymavlink: use the `ardupilotmega` dialect; a v2 frame is `12 + len` bytes (header is 10!);
   `x25crc` over `frame[1:-2]` plus the `crc_extra` byte.
 

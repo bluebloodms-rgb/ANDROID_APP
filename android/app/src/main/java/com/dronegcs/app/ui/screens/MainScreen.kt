@@ -41,6 +41,10 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -75,6 +79,7 @@ import com.dronegcs.app.ui.theme.PhosphorGreen
 import com.dronegcs.app.ui.theme.AlertRed
 import com.dronegcs.app.ui.theme.AvionicsAmber
 import com.dronegcs.app.ui.theme.UiScaleContainer
+import com.dronegcs.app.ui.theme.scaled
 import com.dronegcs.app.domain.model.ConnectionUiState
 import com.dronegcs.app.domain.model.VideoSource
 import com.dronegcs.app.ui.components.controls.BottomControlPanel
@@ -129,6 +134,29 @@ fun MainScreen(
     var btGranted by remember { mutableStateOf(bluetoothPermissionGranted(context)) }
     var showConnectDialog by remember { mutableStateOf(false) }
     var showRtspDialog by remember { mutableStateOf(false) }
+
+    // The RTSP dialog dismisses itself the moment a source is picked, so any
+    // failure has to surface over the video instead. Gate on rtspStartRequested
+    // so only a stream the operator actually asked for raises a snackbar:
+    // restoreSavedVideoSource() replays the saved URL on every launch and would
+    // otherwise nag at startup whenever the drone is powered off.
+    // rememberSnackbarHostState() does not exist in material3 1.2.1 (Compose BOM
+    // 2024.05.00); SnackbarHostState has a public constructor, so remember it by hand.
+    val snackbarHostState = remember { SnackbarHostState() }
+    val rtspError by cameraViewModel.rtspError.collectAsStateWithLifecycle()
+    var rtspStartRequested by remember { mutableStateOf(false) }
+
+    LaunchedEffect(rtspError) {
+        val message = rtspError
+        if (message == null || !rtspStartRequested) return@LaunchedEffect
+        rtspStartRequested = false
+        val result = snackbarHostState.showSnackbar(
+            message = "Stream failed — $message",
+            actionLabel = "Retry",
+            duration = SnackbarDuration.Long
+        )
+        if (result == SnackbarResult.ActionPerformed) showRtspDialog = true
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -423,6 +451,19 @@ fun MainScreen(
                 )
             }
         }
+
+        // Stream-failure notices. Last child of the Box so it draws over the
+        // dock and panels; padded above the 64 dp ControlDock, which also owns
+        // the bottom inset, so the two never collide. Deliberately not a
+        // Scaffold — the root is a plain full-screen Box and Scaffold would
+        // apply content padding/insets to the edge-to-edge video.
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 76.dp.scaled())
+        )
     } // Box
     } // UiScaleContainer
 
@@ -437,6 +478,7 @@ fun MainScreen(
         RtspConfigDialog(
             settingsViewModel = settingsViewModel,
             cameraViewModel = cameraViewModel,
+            onStartRequested = { rtspStartRequested = true },
             onDismiss = { showRtspDialog = false }
         )
     }
@@ -446,11 +488,17 @@ fun MainScreen(
  * RTSP configuration dialog (replaces the old Settings screen): enter the stream
  * URL, start streaming, or fall back to the phone back camera. Shows the live
  * source status (starting / buffering / streaming / error).
+ *
+ * Both source buttons dismiss the dialog immediately — the operator asked for a
+ * new source, so keeping a panel over the video while it connects only hides the
+ * thing they want to watch. [onStartRequested] fires before the switch so the
+ * caller knows any resulting error is operator-triggered and worth a snackbar.
  */
 @Composable
 private fun RtspConfigDialog(
     settingsViewModel: SettingsViewModel,
     cameraViewModel: CameraViewModel,
+    onStartRequested: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val rtspUrl by settingsViewModel.rtspUrl.collectAsStateWithLifecycle()
@@ -499,14 +547,19 @@ private fun RtspConfigDialog(
         // text area alone is too short to also fit them).
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = { cameraViewModel.setVideoSource(VideoSource.PhoneCamera()) }) {
+                TextButton(onClick = {
+                    cameraViewModel.setVideoSource(VideoSource.PhoneCamera())
+                    onDismiss()
+                }) {
                     Text("Use camera")
                 }
                 Button(
                     enabled = urlText.trim().startsWith("rtsp://"),
                     onClick = {
+                        onStartRequested()
                         settingsViewModel.updateRtspUrl(urlText.trim())
                         cameraViewModel.setVideoSource(VideoSource.RtspStream(urlText.trim()))
+                        onDismiss()
                     }
                 ) { Text("Start stream") }
             }
