@@ -1,128 +1,323 @@
-# 📋 HANDOFF — ادامه کار جلسه بعد
+# HANDOFF — Drone GCS (Android)
 
-> **برای عامل/دستیار فردا:** این سند وضعیت دقیق پروژه است. کاربر فقط می‌گوید «ادامه بده» —
-> بر اساس بخش «کارهای بعدی به ترتیب» شروع کن و نیازی به پرسیدن مجدد زمینه نیست.
-
-**آخرین به‌روزرسانی:** 2026-08-26 شب
-**آخرین commit:** `7a407d7`
-**APK نصب‌شده روی گوشی:** همگام با `7a407d7`
+> **Read this file first.** Single source of truth for the current state of the project.
+> Last updated: **2026-10-04** · branch `android-gcs-bootstrap-77e8a` · HEAD `514ae14`
+> Superseded session docs are archived in `docs/archive/` — see §14.
 
 ---
 
-## ✅ وضعیت فعلی (تست‌شده روی دستگاه واقعی)
+## 1. Mission
 
-### سخت‌افزار کاربر
-- گوشی: Samsung Galaxy A54 (SM-A546E)، Android 16 / API 36، از طریق USB متصل است (adb آماده)
-- فلایت‌کنترلر: دستگاه با نام بلوتوث `SIYI-5902210770` که **فریمور ArduPilot دارد**
-  (تأییدشده از روی پیام‌های استریم‌شده)
-- ماک MAC FC: `41:42:83:D2:50:E0` (یک SIYI دیگر با MAC `...27:94` هم paired است)
+A ground control station for a **SIYI FPV camera drone with on-board AI target tracking**,
+whose flight controller runs **ArduPilot**.
 
-### آنچه الان کار می‌کند (تأیید میدانی)
-| قابلیت | وضعیت |
+- **Link:** Bluetooth Classic **SPP (RFCOMM)** carrying **MAVLink v2**, with a custom
+  **STATUSTEXT-based command protocol**. Not real MAVLink commands.
+- **Video:** SIYI RTSP stream, or the phone's back camera as fallback.
+- **Two implementations coexist:**
+  | | Path | Role |
+  |---|---|---|
+  | Python / PySide6 desktop | `main.py`, `core/`, `ui/` | Legacy. **Protocol oracle** — the Kotlin port mirrors its strings byte-for-byte. |
+  | Android / Kotlin / Compose | `android/` | **Active development.** |
+
+The Android app is a port of the Python app, not of the "real" MAVLink spec. When the two
+disagree about a command string, `core/flight_interface.py` wins.
+
+---
+
+## 2. Environment
+
+| Thing | Value |
 |---|---|
-| نصب/اجرای بدون کرش روی Android 16 | ✅ |
-| دوربین گوشی تمام‌صفحه (CameraX, FILL_CENTER) | ✅ |
-| Runtime permissions (CAMERA/BT_CONNECT/POST_NOTIFICATIONS) | ✅ |
-| اتصال بلوتوث SPP پایدار + دیالوگ انتخاب دستگاه | ✅ |
-| badge اتصال (قرمز/نارنجی/آبی) صحیح آپدیت می‌شود | ✅ |
-| پارس MAVLink v2 استاندارد (~۹۵٪+ فریم‌ها) | ✅ |
-| تلمتری SAT (از GPS_RAW_INT@29) | ✅ عدد واقعی: ۱۲ |
-| تلمتری HDOP (eph@20 ÷100) | ✅ عدد واقعی: 2.33 |
-| تلمتری BAT (SYS_STATUS@14 یا BATTERY_STATUS) | ⚠️ کد هست، عدد نمایشی هنوز توسط کاربر تأیید نشده |
-| تلمتری ALT (RANGEFINDER=173) | ⚠️ اگر رنج‌فایندر سخت‌افزاری نباشد `--` می‌ماند |
-| START/CANCEL دکمه فعال + ارسال STATUSTEXT سفارشی | ⚠️ ارسال می‌شود ولی ArduPilot عمل اجرا نمی‌کند |
+| JDK 17 (Temurin 17.0.20.1) | `/home/mohammad/jdk17` — **must `export JAVA_HOME`; system java is 11 and fails** |
+| Android SDK | `/home/mohammad/android-sdk` (platform-34, build-tools 34.0.3, platform-tools) |
+| `android/local.properties` | `sdk.dir=/home/mohammad/android-sdk` (gitignored — machine-specific) |
+| Gradle | wrapper 8.5; deps cached in `~/.gradle` (**first download ~1h — do not delete**) |
+| App id | `com.dronegcs.app`, minSdk 26, target/compile 34, versionName 1.0 |
+| Compose BOM | 2024.05.00 (pinned deliberately), Material3 1.2.1, Compose compiler ext 1.5.8 |
+| DI | Hilt 2.50 + KSP 1.9.22-1.0.17 |
 
-### تست‌ها
-- ۲۶ unit test پاس (CommandTest=12, MavlinkProtocolTest=13 شامل RealFrameTest با بایت‌های واقعی FC, CommandTest قبلی)
+`dl.google.com` is **network-filtered** on this machine. `settings.gradle.kts` mirrors
+Aliyun/Tencent/MavenCentral. SDK parts came from `https://mirrors.cloud.tencent.com/AndroidSDK/`;
+JDK from GitHub Adoptium. `/tmp` is wiped on sandbox reset — `~/.gradle`, the SDK and the JDK survive.
 
 ---
 
-## 🛠 محیط توسعه (نکات حیاتی — در این sandbox)
+## 3. Build / test / install
 
 ```bash
-# بیلد
 cd /home/mohammad/Desktop/ai-priject-folder/ANDROID_APP/android
-./gradlew :app:assembleDebug --no-daemon        # ~2-3 min
-./gradlew :app:testDebugUnitTest --no-daemon
+export JAVA_HOME=/home/mohammad/jdk17
 
-# نصب و تست روی گوشی (متصل USB)
+./gradlew :app:testDebugUnitTest        # 29 tests
+./gradlew :app:assembleDebug            # → app/build/outputs/apk/debug/app-debug.apk   (~23.8 MB)
+./gradlew :app:assembleRelease          # debug-signed, minify OFF                       (~16.8 MB)
+./gradlew :app:compileDebugKotlin --offline -q   # fast syntax check; exit 0 = OK
+
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb shell am start -n com.dronegcs.app/.MainActivity
-adb logcat -c && adb logcat -v time > /tmp/opencode/test.log &   # ضبط پس‌زمینه
 ```
 
-- **dl.google.com فیلتر است!** مخازن: Aliyun google mirror + Tencent + MavenCentral
-  (در `android/settings.gradle.kts`). هرگز `google()` اضافه نکن.
-- SDK در `/home/mohammad/android-sdk` (platform-34 + build-tools 34.0.3 دستی نصب شدند؛
-  sdkmanager کار نمی‌کند — پکیج‌ها از GitHub releases)
-- kotlinc مستقل: `/tmp/opencode/kotlinc/` (ممکن است با ریبوت پاک شود؛ بازسازی:
-  JetBrains/kotlin release v1.9.22)
-- toolchain: Gradle 8.5 wrapper / AGP 8.2.2 / Kotlin 1.9.22 / compose-bom **2024.05.00** /
-  Hilt 2.50 / KSP 1.9.22-1.0.17 / targetSdk 34 (عمداً — روی Android 15/16 edge-to-edge اجباری نمی‌شود)
-- git identity: `-c user.name="qwen.ai[bot]" -c user.email="qwenlm-intl@service.alibaba.com"`
+**Unit tests: 29 total, all green** (`MavlinkProtocolTest` 13, `CommandTest` 12,
+`VideoCoordinateMapperTest` 3, `RealFrameTest` 1). Older docs say "26/26" — that number is
+stale. Coverage is **protocol-only**: nothing covers `BluetoothSppService`,
+`MavlinkFlightRepository`, any ViewModel, or Compose UI (`src/androidTest/` is empty).
 
-### معماری کلیدی (فایل‌های مهم)
-```
-data/bluetooth/BluetoothSppService.kt   سرویس Foreground؛ startForeground فوری در onCreate؛
-                                        RX hex dump (۶ چانک اول) برای دیباگ
-data/bluetooth/BluetoothLink.kt         پل singleton بین سرویس و مصرف‌کنندگان
-data/mavlink/MavlinkFlightRepository.kt پارس استریم (بافر ماندگار cross-chunk + resync)،
-                                        هندلرهای تلمتری با آفست‌های تأییدشده
-domain/protocol/MavlinkProtocol.kt      encode/parse v2 استاندارد؛ CRC_EXTRA تک‌بایتی!
-domain/protocol/MavlinkCrcExtra.kt      جدول رسمی ۳۰۷ پیام (common + ardupilotmega)
-viewmodel/ConnectionViewModel.kt        connect/disconnect/reconnect/auto-reconnect
-ui/screens/MainScreen.kt                صفحه اصلی فاز ۱ + permissions + دیالوگ BT
-```
-
-### درس‌های دیباگ امروز (برای جلوگیری از تکرار)
-1. همه فراخوانی CameraX باید main thread باشد
-2. CRC_EXTRA یک بایت است — جمع‌کردن بایت دوم همه فریم‌های واقعی را خراب می‌کند
-   (و چون انکودر هم همین باگ را داشت، رندتریپ تست‌ها پاس می‌شد!)
-3. فریم‌های MAVLink مرز چانک ۶۴ بایتی BT را قطع می‌کنند → بافر ماندگار ضروری است
-4. در MAVLink v2 ترتیب فیلدها بر اساس اندازه مرتب شده (نه ترتیب XML) — آفست‌ها را
-   با دیکد دستی داده واقعی تأیید کن (lat=35.70, lon=51.22, alt=1332m = تهران)
-5. UI compose: material3 و animation باید هم‌قطار باشند (BOM واحد)
-6. تشخیص بدون لاگ = حدس کور؛ همیشه اول `adb logcat`
+**Release build:** minification and resource shrinking are **disabled on purpose** (`c9f5c66`).
+R8 full-mode was stripping reflection-reached code (Hilt's generated Dagger graph, DataStore,
+Media3, CameraX) and causing release-only bugs. Release is now byte-parity with debug except
+for the `debuggable` flag and `BuildConfig.DEBUG` log gates. Verified: no `minifyReleaseWithR8`
+in the task graph, app classes unobfuscated in `classes3.dex`. Note
+`app/build/outputs/mapping/release/mapping.txt` is a **stale artifact from a Sep 14 minified
+build** — its presence does not mean R8 ran.
 
 ---
 
-## 📌 کارهای بعدی به ترتیب (شروع فردا)
+## 4. Hardware
 
-### گام ۰ — احراز وضعیت (۱ دقیقه)
-- `adb devices`؛ اگر گوشی وصل بود: نصب آخرین APK، اجرا، گرفتن لاگ ۳۰ ثانیه‌ای و چک
-  اینکه تلمتری (BAT/SAT/ALT/HDOP) زنده است.
+- **Phone:** Samsung Galaxy A54, `SM-A546E`, serial `RZCW405PT1B`.
+  `adb devices` shows **`unauthorized`** if the user must tap the RSA prompt — ask them.
+  Verified device settings (re-apply after a reboot):
+  ```bash
+  adb shell svc power stayon usb
+  adb shell settings put global stay_on_while_plugged_in 7
+  adb shell settings put system accelerometer_rotation 0
+  adb shell settings put system user_rotation 0
+  ```
+- **Drone FC:** Bluetooth name `SIYI-5902210770`, MAC `41:42:83:D2:50:E0`, ArduPilot.
+  It is the **saved auto-connect device** in DataStore.
+- **FC over USB** for PC-side inspection: `/dev/ttyACM1` (use `tools/fc_verify.py`).
+- The **manifest forces landscape** on this phone — that is deliberate, not a rotation-lock bug.
+- The SiYI BT bridge **wedges after many abrupt connect/disconnect cycles** (accepts SPP, streams
+  nothing). Power-cycle the drone to recover; avoid rapid reconnect loops.
 
-### گام ۱ — تصمیم معلقِ ALT (نیازمند پاسخ کاربر، در انتها بپرس)
-- کاربر تأیید نکرده رنج‌فایندر دارد یا نه. اگر ALT روی UI همیشه `--` بود:
-  ارتفاع را از بارومتر بگیر — پیام 33 GLOBAL_POSITION_INT (relative_alt i32 mm @20،
-  alt @24) که در استریم FC موجود است. هندلرش نوشته نشده.
+---
 
-### گام ۲ — مهاجرت START/CANCEL به COMMAND_LONG استاندارد (اصلی‌ترین کار)
-مشکل: فعلاً `START` یک STATUSTEXT سفارشی (`"START:TRUE"`) می‌فرستد که ArduPilot
-فقط به‌عنوان متن لاگ ثبت می‌کند و هیچ عملی نمی‌کند.
+## 5. ADB / UI-automation cheat sheet
 
-سناریوی پیشنهادی برای پیاده‌سازی (تا کاربر دقیق‌تر بگوید):
-- START  → `COMMAND_LONG(MAV_CMD_COMPONENT_ARM_DISARM=400, param1=1)` سپس
-           `COMMAND_LONG(MAV_CMD_NAV_TAKEOFF=22, param7=min_pitch/alt)` — یا اگر
-           مأموریت از قبل روی FC بارگذاری شده: `MAV_CMD_MISSION_START=300`
-- CANCEL → `COMMAND_LONG(MAV_CMD_NAV_RETURN_TO_LAUNCH=20)` (RTL) — امن‌ترین تفسیر
-           «لغو» ؛ گزینه دوم Disarm(400,0) در زمین
-- ACK پیام 77 (COMMAND_ACK) را دریافت و در UI/log نشان بده (موفق/رد شدن)
-- نکته: COMMAND_LONG نیاز به retry/resend مثل STATUSTEXT فعلی دارد (repeat(5){delay(50)})
-- ⚠️ قبل از merge از کاربر سؤال دقیق سناریو: TAKEOFF خودکار؟ مأموریت؟ RTL یا LAND؟
+```bash
+adb shell uiautomator dump /sdcard/ui.xml && adb pull /sdcard/ui.xml /tmp/ui.xml
+grep -oE '(text|content-desc)="[^"]+"' /tmp/ui.xml | sort -u
+adb shell input tap X Y
+adb exec-out screencap -p > /tmp/s.png
+adb logcat -c && adb logcat -v time | grep -E 'FATAL|AndroidRuntime'
+adb shell run-as com.dronegcs.app cat files/datastore/settings.preferences_pb | strings
+```
 
-### گام ۳ — پاک‌سازی دیباگ (پس از پایداری)
-- hex dump RX و لاگ GPS_RAW_INT را پشت BuildConfig.DEBUG نگه دار یا حذف کن
-- 516→~۴ خطای CRC باقی‌مانده در دقیقه = نویز resync؛ قابل قبول، لاگ WARN را نرخ‌بندی کن
+Compose nodes surface as `text=` (not `content-desc=`) — always set text/contentDescription on
+tappable controls. Last known tap coords in the final layout: START `(587,957)`,
+CANCEL `(1345,957)`.
 
-### گام ۴ (بعداً، طبق خواسته اولیه کاربر)
-- بازگرداندن کنترل‌های کامل (PID، سرعت، هدف، pitch/gimbal) به UI — کامپوننت‌ها موجودند:
-  `BottomControlPanel/PitchSlider/DirectionalPad`
-- Settings/Phase1Test دوباره به ناوبری وصل شوند
-- RTSP video source
+---
 
-### سؤالات باز از کاربر (جواب داده نشده — در فرصت مناسب بپرس)
-1. مدل دقیق FC (Pixhawk؟ SIYI N7؟) و نسخه ArduPilot
-2. رنج‌فایندر سخت‌افزاری دارد؟ (برای منبع ALT)
-3. BAT چه عددی نشان می‌دهد؟ (تأیید نهایی هندلر باتری)
-4. سناریوی دقیق START و CANCEL در پرواز (برای گام ۲)
+## 6. Architecture
+
+```
+ui/screens/MainScreen.kt        (619 L)  permissions, control-panel visibility, RTSP + BT dialogs
+ui/components/hud/TopBar.kt              connection badge, mode chip, BAT/SAT/ALT/AGL chips, buttons
+ui/components/controls/ControlDock.kt    slim bottom dock: chevron | START | CANCEL | MODE
+ui/components/controls/BottomControlPanel.kt  slide-up panel: PID rows, Speed/Target dropdowns
+ui/components/video/VideoSurface.kt      CameraX preview OR Media3 PlayerView (RTSP)
+viewmodel/ConnectionViewModel.kt         connect/disconnect/reconnect, send* wrappers
+data/bluetooth/BluetoothSppService.kt    foreground service, RFCOMM socket, read loop + write worker
+data/mavlink/MavlinkFlightRepository.kt  (476 L) parse/telemetry/command dispatch — the core
+domain/protocol/MavlinkProtocol.kt       hand-written MAVLink v2 codec (no mavlink library)
+domain/protocol/MavlinkCrcExtra.kt       official 306-entry msgId -> crcExtra table
+domain/model/Command.kt                  the STATUSTEXT command protocol
+domain/model/FlightState.kt              immutable telemetry state + fcModeName mapping
+data/video/RtspVideoRepository.kt        Media3/ExoPlayer RTSP with catch-up watchdog
+ui/theme/UiScale.kt                       LocalUiScale + Dp.scaled() for cross-device sizing
+```
+
+Layering: Compose UI -> ViewModel -> Repository -> Service. Repositories own parsing; ViewModels
+own state; nothing below the UI knows about Compose.
+
+---
+
+## 7. Wire protocol (do not "fix" this without hardware evidence)
+
+MAVLink v2 framing is standard; **the payload semantics are not.** All commands are
+`STATUSTEXT` (msgId 253) with **severity 6 (INFO)**, max 50 chars.
+
+**GCS identity is `sysId=255`, `compId=190`** (`MavlinkProtocol.GCS_SYSTEM_ID/GCS_COMPONENT_ID`).
+ArduPilot runs as sysId 1 and **ignores frames whose sysId equals its own** — using 1 is why
+phone commands silently never reached the FC.
+
+| Intent | Exact STATUSTEXT string |
+|---|---|
+| Start | `START:TRUE` or `START:TRUE,<pid k=v pairs>` |
+| Cancel | `CANCEL:TRUE,Notcare:TRUE` |
+| Mode | `MANUAL` / `AUTOMAT` |
+| Speed | `Speed 19.0 → Pitch 19.0` |
+| Target class | `CLASS:<n>,Notcare:<n>` |
+| Zoom | `Zoom:<x.x>` (1.0–10.0) |
+| Pitch | `Pitch:<x.x>` (−90…90) |
+| Tap-to-position | `Pos:<x>,<y>` (drone-camera 1280x720 coords) |
+
+Class map: `BALLOON=0, PERSON=1, CAR=2, DRONE=3`.
+
+**Flight state arrives as a STATUSTEXT reply:**
+`Op:1,St:1,Md:1,Cls:0,Spd:19.0,Zoom:1.0,Pitch:0.0,Can:0`
+
+**COMMAND_LONG is deliberately NOT sent.** `encodeCommandLong()` still exists in
+`MavlinkProtocol.kt:98-159` but the send path does not use it — MAV_CMD 400/22 would genuinely
+arm and fly the vehicle. Leave it dead unless the user explicitly asks.
+
+Known quirks:
+- `SetSpeed` emits a **Unicode arrow** `→` (U+2192, 3 UTF-8 bytes) on the wire. This is
+  **inherited from the Python original** (`core/flight_interface.py:392`), not a porting bug.
+  Unresolved: whether the vehicle's responder tolerates it. Needs hardware evidence — do not
+  "fix" it blind.
+- STATUSTEXT v2 **chunk reassembly**: severity high-nibble = chunk seq, `0x0F` = last chunk.
+  Filtering on severity-6 alone would drop multi-chunk state replies.
+- 64-byte BT chunks **split MAVLink frames** -> `MavlinkFlightRepository` keeps a persistent
+  cross-chunk buffer with 1-byte resync and a 4096-byte overflow flush.
+- `crc_extra` is accumulated as **ONE byte** (`MavlinkProtocol.calculateCrc`).
+- MAVLink v2 field order is **size-sorted**, not XML order.
+
+---
+
+## 8. Telemetry sources
+
+| Chip | MAVLink message | Field |
+|---|---|---|
+| BAT | `BATTERY_STATUS` (147) | `voltages[0]` @5 |
+| SAT | `GPS_RAW_INT` (24) | `sats_visible` @29 |
+| HDOP | `GPS_RAW_INT` (24) | `eph` @20 / 100 |
+| **ALT** (baro/EKF) | `AHRS2` (178) | `altitude` @12 — **METERS as-is** (a `/100` bug here shipped as `5faa19e`) |
+| **AGL** | `RANGEFINDER` (173) | `distance + 0.05` |
+| Mode / armed | `HEARTBEAT` (0) | `custom_mode` u32 LE @0; `base_mode` u8 @6, armed = bit 7 |
+| Lat/lon | `GLOBAL_POSITION_INT` (33) | lat/lon only — **not** altitude |
+
+Heartbeat watchdog: 5 s timeout, and only fires if a heartbeat was ever seen.
+`FlightState.fcModeName` maps ArduPilot Copter custom_mode 0..26 to names.
+
+---
+
+## 9. The TX-path bug (root cause — do not regress)
+
+`BluetoothSppService.connect()` used to call `startReadLoop()` but **never
+`startWriteWorker()`**. Every send was queued into `link.outgoing` and `trySend` reported
+success, so the app logged "Sent STATUSTEXT" — but no coroutine ever consumed the channel and
+**no bytes were written to the socket**. RX worked; TX was silently dead. No amount of MAVLink
+identity work could have fixed it. Fixed at `BluetoothSppService.kt:144-145`; **keep both
+`startReadLoop()` and `startWriteWorker()` in `connect()`**.
+
+Proven end-to-end on the FC wire (2026-09-01): phone sent `START:TRUE` and
+`STATUSTEXT sev=6 src sys255/comp190: START:TRUE` appeared on a USB capture of the FC. That
+capture is also how we know the SiYI BT bridge is a **raw byte pipe** in both directions —
+frames pass through unmodified with original seq/sys/comp preserved. ArduPilot re-broadcasts GCS
+STATUSTEXT between links preserving source sys/comp, which is why phone frames show up on USB.
+
+---
+
+## 10. THE open blocker: vehicle-side, not an app bug
+
+**The FC does not act on `START:TRUE`, and no `Op:...` state reply ever arrives.** The app
+therefore cannot show live vehicle state. Findings:
+
+- FC firmware has **no Lua scripting** (no SCR_* params of protocol 1129) and **no companion
+  port**: `SERIAL0=MAVLink2/USB`, `SERIAL1=MAVLink2(SiYI, 57600)`, `SERIAL2=23 RCIN`,
+  `SERIAL3=GPS`.
+- The `Op:...` responder is **missing on this vehicle**. The user confirms the Windows app *did*
+  show live `Op:` state before, so the responder existed then — it may live in SiYI unit
+  firmware, or need custom FC firmware / a Lua script reinstalled.
+- ArduPilot **PreArm blockers** independently prevent arming: Battery 1 unhealthy, Rangefinder 1
+  not detected, Motors emergency-stopped (interlock), RC not found.
+
+So: uplink is proven, downlink state is absent. Do not go hunting for an app bug here without
+first confirming the responder exists on the vehicle.
+
+---
+
+## 11. Next steps, in priority order
+
+1. **Live-hardware test day** (user has the controller; nothing else can be closed without it).
+   Verify: telemetry chips fill; START/CANCEL ACK; speed/target dropdowns send; zoom/pitch/Pos
+   over the real link. `Pos:` tap + reticle needs **visual** confirmation — the canvas exposes no
+   accessibility node.
+2. **Confirm the `Op:` responder** — same drone and same firmware build as when the Windows app
+   worked? Custom FC firmware or Lua script reinstalled? Check the SiYI unit firmware.
+3. **RTSP H.264 decode** — the Media3 pipeline, restore and persistence all work offline and
+   degrade gracefully, but **actual decode has never been observed** (no reachable stream). Verify
+   against the real SIYI stream.
+4. **`Push` the branch** — `origin/android-gcs-bootstrap-77e8a` exists and is in sync; pushing
+   needs credentials.
+5. Optional / user-driven: send PID values with START (currently display-only); landscape tuning;
+   night colours; haptics on ARM/TAKEOFF confirm; restore anything lost with the Settings screen.
+
+Lower-risk cleanups, any time:
+- `BluetoothSppService.kt:195-204` still dumps raw hex per chunk near the BT pipe inlet —
+  Timber spam and GC pressure (micro-latency). Throttle to DEBUG-only or drop; the repository
+  already logs parsed messages.
+- `.scaled()` is **already applied** to `TopBar`, `BottomControlPanel`, `ControlDock`, `ZoomPill`
+  and `PitchSlider` (older docs list this as pending — it is done). Still unscaled and worth
+  finishing for tablet support: `CrosshairOverlay`, `HudPrimitives`, `TapReticle`,
+  `TelemetryWidget`, `VideoSurface`, `OnboardingScreen`. Keep touch targets >= 44 dp.
+- Deliberate dead code: `ui/screens/Phase1TestScreen.kt` (routed in `AppNavGraph.kt` but
+  unreachable), `MavlinkProtocol.encodeCommandLong()` and `parseStateString()`.
+
+---
+
+## 12. Things that were deliberately removed (do not "restore" blindly)
+
+- **COMMAND_LONG arm/takeoff/RTL** — replaced by STATUSTEXT-only, because 400/22 would really arm
+  and fly the vehicle.
+- **Settings screen** — deleted; the TopBar videocam icon opens an in-app RTSP dialog instead.
+  Lost with it: BT saved-device picker (the CONNECT dialog + persist-on-success cover it),
+  baud-rate field (unused by the BT flow), flight-default speed/target editors, auto-reconnect
+  toggle (DataStore default `true` still honored). `SettingsViewModel`/`SettingsRepository` still
+  exist; `updateBtDevice` currently has **no UI caller**.
+- **Front/back camera switch** — removed by user request. Video source is back camera or RTSP.
+- **PID-on-START** — the panel's old START was the only way to send typed PID values; per user
+  request the dock START now sends bare `START:TRUE`. PID fields remain display/input-only.
+- Phone-camera front/back and `DirectionalPad.kt` are gone.
+
+---
+
+## 13. Pitfalls for the next session
+
+- Sandbox resets wipe `/tmp`; `~/.gradle`, the SDK and the JDK survive. If the build reports a
+  missing SDK, rebuild SDK parts **from the Tencent mirror only**.
+- Always build with `JAVA_HOME=/home/mohammad/jdk17`. The system java is 11 and fails.
+- Never commit `android/local.properties` (gitignored; machine-specific SDK path).
+- `stay_on_while_plugged_in` may reset on USB re-plug — re-run the §4 commands.
+- The manifest forces landscape; that is **not** a misapplied rotation lock. Keep-awake still applies.
+- Landscape adb/UI quirks: Compose buttons appear as `text=`, not `content-desc=`; swipes near the
+  bottom edge (y~1000) hit gesture-nav and exit the app — start swipes at y<=850; a focused
+  TextField keeps re-panning above the IME, so unfocus (keyevent 111/66) before scrolling.
+- `svc bluetooth enable` / `svc bluetooth disable` work over adb shell; BT ships **off** on this phone.
+- `uiautomator dump` can return stale content right after a dialog state change — wait ~2 s, re-dump.
+- `uiautomator` sometimes **drops merged text nodes that are really rendered** (e.g. a "Paired
+  Device" row). Cross-check with a screencap + pixel sample before concluding a composable is missing.
+- Never use Material3 `TextField` for tiny fixed-size inputs — it ignores the size constraint and
+  stretches over neighbours. Use foundation `BasicTextField` with an explicit background box.
+- CameraX calls must stay on the **main thread**.
+- material3/animation/compose deps must share one BOM version.
+- pymavlink: use the `ardupilotmega` dialect; a v2 frame is `12 + len` bytes (header is 10!);
+  `x25crc` over `frame[1:-2]` plus the `crc_extra` byte.
+
+---
+
+## 14. Doc index
+
+| Doc | Status |
+|---|---|
+| `HANDOFF.md` (this file) | **Current.** Read first. |
+| `project_overview.html` | Persian RTL visual overview: stack, APK build, packages, architecture, file map, roadmap. |
+| `Android_Drone_GCS_Build_Plan.md` | Original build plan. Largely executed; **still the authoritative wire-protocol spec** (§ architecture, exact framing, DoD). Keep. |
+| `README.md` | The **Python/PySide6** app: venv setup, dronekit `collections.MutableMapping` patch for Python 3.10+, run instructions. |
+| `docs/archive/HANDOFF_NEW.md` | Session log through 2026-08-31 (UI redesign, auto-connect, Settings removal). Superseded; pitfalls folded into §13. |
+| `docs/archive/SESSION_HANDOFF_MAVLINK_FIX.md` | 2026-09-01 TX-path fix + video latency + UI scaling. Root-cause narrative folded into §9. |
+| `docs/archive/HANDOFF.md` | Session-1 handoff, 2026-08-26. Superseded. |
+| `docs/archive/projects_status.md` | Historical running log. **Its closing advice is wrong** — it says to migrate to COMMAND_LONG; that was tried and deliberately reverted (§7, §12). |
+
+---
+
+## 15. Git state
+
+- Branch `android-gcs-bootstrap-77e8a`, in sync with `origin`. Remote:
+  `https://github.com/bluebloodms-rgb/ANDROID_APP.git` (pushing needs credentials).
+- `just_slider_pitch` is fully merged (35 commits behind, 0 ahead).
+- The parent directory tracks `ANDROID_APP` as a gitlink with **no `.gitmodules`** and has no
+  remote of its own — the nested repo is the real one.
