@@ -27,12 +27,13 @@ android {
         release {
             // Personal sideload release: signed with the debug keystore so the
             // APK installs without a dedicated release key.
+            // Minification DISABLED on purpose: R8 full-mode was stripping
+            // code via reflection (Hilt/DataStore/Media3/CameraX) and caused
+            // release-only bugs. Release is now byte-parity with debug
+            // except for debuggable + BuildConfig.DEBUG log gates.
             signingConfig = signingConfigs.getByName("debug")
-            isMinifyEnabled = true
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
-            )
+            isMinifyEnabled = false
+            isShrinkResources = false
         }
         debug {
             isMinifyEnabled = false
