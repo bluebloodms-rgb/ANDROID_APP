@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Drone GCS — مستندات کامل پروژه</title>
+<link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@300;400;600;800&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#050a07; --panel:#0a1410; --panel2:#0d1a14;
+  --grid:rgba(0,255,140,.05);
+  --green:#00ff8c; --amber:#ffb300; --red:#ff4444; --cyan:#00e5ff;
+  --text:#c8e6d5; --muted:#5f8a74; --line:rgba(0,255,140,.18);
+  --green-soft:rgba(0,255,140,.12); --amber-soft:rgba(255,179,0,.12);
+  --mono:'JetBrains Mono',monospace; --fa:'Vazirmatn',sans-serif;
+}
+*{margin:0;padding:0;box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{background:var(--bg);color:var(--text);font-family:var(--fa);overflow-x:hidden;line-height:1.9}
+body::before{content:'';position:fixed;inset:0;z-index:0;pointer-events:none;
+  background:linear-gradient(var(--grid) 1px,transparent 1px),linear-gradient(90deg,var(--grid) 1px,transparent 1px);
+  background-size:42px 42px;animation:gridDrift 60s linear infinite}
+body::after{content:'';position:fixed;inset:0;z-index:50;pointer-events:none;
+  background:repeating-linear-gradient(0deg,rgba(0,0,0,.12) 0 1px,transparent 1px 3px);mix-blend-mode:overlay}
+@keyframes gridDrift{to{background-position:42px 42px}}
+.wrap{position:relative;z-index:2;max-width:1150px;margin:0 auto;padding:0 28px}
+.hero{min-height:100vh;display:flex;align-items:center;position:relative;overflow:hidden}
+.radar{position:absolute;left:-180px;top:50%;transform:translateY(-50%);width:640px;height:640px;
+  border-radius:50%;border:1px solid var(--line);opacity:.5;pointer-events:none}
+.radar::before,.radar::after{content:'';position:absolute;border-radius:50%;border:1px solid var(--line)}
+.radar::before{inset:16%}.radar::after{inset:34%}
+.sweep{position:absolute;inset:0;border-radius:50%;
+  background:conic-gradient(from 0deg,rgba(0,255,140,.35),transparent 70deg,transparent);
+  animation:sweep 4.5s linear infinite}
+@keyframes sweep{to{transform:rotate(360deg)}}
+.blip{position:absolute;width:8px;height:8px;border-radius:50%;background:var(--amber);
+  box-shadow:0 0 12px var(--amber);animation:blip 4.5s ease-out infinite}
+@keyframes blip{0%,12%{opacity:0}14%{opacity:1}60%{opacity:.9}100%{opacity:0}}
+.hero-inner{position:relative;z-index:3;width:100%}
+.tag{display:inline-block;font-family:var(--mono);font-size:.75rem;letter-spacing:.35em;
+  color:var(--green);border:1px solid var(--line);padding:.4em 1.2em;border-radius:3px;
+  background:var(--green-soft);animation:fadeUp .8s .1s both}
+h1.title{font-size:clamp(2.6rem,7vw,4.8rem);font-weight:800;color:#eafff3;line-height:1.25;
+  margin:.4em 0 .2em;animation:fadeUp .8s .25s both}
+h1 .glow{color:var(--green);text-shadow:0 0 24px rgba(0,255,140,.6)}
+.subtitle{color:var(--muted);font-size:1.1rem;max-width:640px;animation:fadeUp .8s .4s both}
+.hero-stats{display:flex;gap:0;margin-top:48px;flex-wrap:wrap;animation:fadeUp .8s .55s both}
+.stat{padding:0 34px;border-left:1px solid var(--line)}.stat:last-child{border-left:none}
+.stat .n{font-family:var(--mono);font-size:2.1rem;color:var(--amber);font-weight:700}
+.stat .l{font-size:.8rem;color:var(--muted);letter-spacing:.1em}
+.scroll-hint{position:absolute;bottom:32px;right:50%;transform:translateX(50%);
+  font-family:var(--mono);color:var(--muted);font-size:.75rem;letter-spacing:.3em;animation:pulse 2s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.25}}
+@keyframes fadeUp{from{opacity:0;transform:translateY(28px)}to{opacity:1;transform:none}}
+section{padding:90px 0;position:relative}
+.sec-head{display:flex;align-items:baseline;gap:20px;margin-bottom:14px}
+.sec-num{font-family:var(--mono);color:var(--amber);font-size:.85rem;letter-spacing:.2em}
+h2{font-size:clamp(1.6rem,3.5vw,2.4rem);font-weight:800;color:#eafff3}
+h2::after{content:'';display:block;width:64px;height:2px;background:var(--green);margin-top:10px;box-shadow:0 0 10px var(--green)}
+.sec-desc{color:var(--muted);max-width:720px;margin-bottom:44px}
+.reveal{opacity:0;transform:translateY(34px);transition:all .8s cubic-bezier(.2,.7,.2,1)}
+.reveal.in{opacity:1;transform:none}
+
+.card{background:linear-gradient(160deg,var(--panel),var(--panel2));border:1px solid var(--line);
+  border-radius:10px;padding:26px 28px;position:relative;overflow:hidden;transition:.35s;margin-bottom:18px}
+.card::before{content:'';position:absolute;top:0;right:0;width:100%;height:2px;
+  background:linear-gradient(270deg,var(--green),transparent 60%);opacity:0;transition:.35s}
+.card:hover{transform:translateY(-4px);border-color:rgba(0,255,140,.4);box-shadow:0 12px 40px rgba(0,0,0,.5)}
+.card:hover::before{opacity:1}
+.card h3{color:var(--green);font-size:1.05rem;margin-bottom:6px;font-weight:600}
+.card p{font-size:.92rem}
+.card .en{font-family:var(--mono);font-size:.72rem;color:var(--muted);direction:ltr;display:block;text-align:right}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:18px;margin-bottom:18px}
+.grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:18px}
+.chips{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px}
+.chip{font-family:var(--mono);font-size:.78rem;direction:ltr;border:1px solid var(--line);
+  color:var(--green);background:var(--green-soft);padding:.35em .9em;border-radius:4px;transition:.25s;cursor:default}
+.chip:hover{background:var(--amber-soft);color:var(--amber);border-color:var(--amber);transform:translateY(-2px)}
+.chip.a{color:var(--amber);background:var(--amber-soft);border-color:rgba(255,179,0,.3)}
+.chip.c{color:var(--cyan);background:rgba(0,229,255,.08);border-color:rgba(0,229,255,.25)}
+.code{direction:ltr;text-align:left;font-family:var(--mono);font-size:.82rem;background:#030806;
+  border:1px solid var(--line);border-radius:8px;padding:20px 22px;color:#9fd8b8;overflow-x:auto}
+.code .c{color:#4a7a62}.code .k{color:var(--amber)}.code .s{color:var(--cyan)}
+.code-bar{display:flex;gap:6px;margin-bottom:14px}
+.dot{width:10px;height:10px;border-radius:50%}
+
+/* architecture flow */
+.flow{display:flex;align-items:stretch;gap:0;flex-wrap:wrap;justify-content:center;margin:30px 0}
+.fnode{flex:1;min-width:150px;text-align:center;padding:20px 14px;border:1px solid var(--line);
+  border-radius:8px;background:var(--panel);position:relative;transition:.3s}
+.fnode:hover{border-color:var(--green);transform:translateY(-3px)}
+.fnode .ico{font-size:1.6rem;display:block;margin-bottom:8px}
+.fnode b{color:var(--green);display:block;font-size:.9rem}
+.fnode small{color:var(--muted);font-size:.75rem;font-family:var(--mono)}
+.farrow{display:flex;align-items:center;padding:0 10px;color:var(--amber);font-family:var(--mono)}
+
+/* file tree */
+.tree{font-family:var(--mono);font-size:.85rem;direction:ltr;text-align:left;background:#030806;
+  border:1px solid var(--line);border-radius:8px;padding:24px;overflow-x:auto}
+.tree details{margin:4px 0}
+.tree summary{cursor:pointer;color:var(--amber);list-style:none;padding:2px 0}
+.tree summary::before{content:'▸ ';color:var(--muted)}
+.tree details[open] summary::before{content:'▾ '}
+.tree .f{color:var(--text);padding:1px 0 1px 22px;display:block}
+.tree .f:hover{color:var(--green)}
+.tree .f small{color:var(--muted);font-family:var(--fa);direction:rtl;display:inline;margin-right:10px;font-size:.78rem}
+.tree .d{color:var(--cyan)}
+
+/* roadmap */
+.timeline{position:relative;padding-right:34px}
+.timeline::before{content:'';position:absolute;right:9px;top:0;bottom:0;width:2px;
+  background:linear-gradient(180deg,var(--green),var(--amber))}
+.tl-item{position:relative;margin-bottom:34px;transition:.3s}
+.tl-item::before{content:'';position:absolute;right:-33px;top:14px;width:16px;height:16px;border-radius:50%;
+  background:var(--bg);border:2px solid var(--green);animation:pulse 2.5s infinite}
+.tl-item.done::before{background:var(--green);box-shadow:0 0 14px var(--green)}
+.tl-item.next::before{border-color:var(--amber)}
+.tl-item .when{font-family:var(--mono);font-size:.72rem;color:var(--muted);letter-spacing:.15em}
+.tl-item h4{color:#eafff3;font-size:1.05rem;margin:4px 0}
+.tl-item p{font-size:.9rem;color:var(--text)}
+.badge{display:inline-block;font-family:var(--mono);font-size:.65rem;padding:.25em .8em;border-radius:3px;margin-right:8px}
+.badge.done{background:var(--green-soft);color:var(--green);border:1px solid var(--line)}
+.badge.next{background:var(--amber-soft);color:var(--amber);border:1px solid rgba(255,179,0,.3)}
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="radar"><div class="sweep"></div>
+    <div class="blip" style="top:22%;left:60%;animation-delay:.8s"></div>
+    <div class="blip" style="top:55%;left:38%;animation-delay:2.4s"></div>
+    <div class="blip" style="top:70%;left:66%;animation-delay:3.6s"></div>
+  </div>
+  <div class="wrap hero-inner">
+    <span class="tag">GROUND CONTROL STATION // PROJECT DOSSIER</span>
+    <h1 class="title">اپلیکیشن <span class="glow">Drone GCS</span><br>ایستگاه کنترل زمینی پهپاد</h1>
+    <p class="subtitle">مستندات فنی کامل پروژه: زبان‌ها، پکیج‌ها، ابزار ساخت APK، معماری، شرح تک‌تک فایل‌ها و نقشه‌راه توسعه. از بلوتوث SPP و پروتکل MAVLink تا ویدیوی RTSP و رابط Jetpack Compose.</p>
+    <div class="hero-stats">
+      <div class="stat"><div class="n" data-count="43">0</div><div class="l">Kotlin File</div></div>
+      <div class="stat"><div class="n" data-count="14">0</div><div class="l">Python File</div></div>
+      <div class="stat"><div class="n" data-count="18">0</div><div class="l">Package</div></div>
+      <div class="stat"><div class="n" data-count="9">0</div><div class="l">Git Commit</div></div>
+    </div>
+  </div>
+  <div class="scroll-hint">SCROLL ▼</div>
+</header>
+
+<div class="wrap">
+
+<!-- 01 STACK -->
+<section id="stack">
+  <div class="sec-head reveal"><span class="sec-num">[ 01 ]</span><h2>زبان‌ها و استک فنی</h2></div>
+  <p class="sec-desc reveal">پروژه دو اپلیکیشن موازی دارد: <b>اپلیکیشن اندروید</b> (نسخه موبایل — فعال و اصلی) و <b>اپلیکیشن پایتون</b> (نسخه مرجع ویندوزی که رفتار آن بازسازی شده است).</p>
+  <div class="grid3">
+    <div class="card reveal"><h3>Kotlin — زبان اصلی اندروید</h3>
+      <span class="en">Kotlin 1.9.22 · JVM Target 17</span>
+      <p>تمام منطق اپ اندروید با کاتلین نوشته شده: پروتکل MAVLink، لینک بلوتوث، UI و تست‌های واحد. همزمانی با Coroutines و جریان داده با Flow/StateFlow.</p>
+      <div class="chips"><span class="chip">Coroutines</span><span class="chip">Flow</span><span class="chip">MVVM</span></div>
+    </div>
+    <div class="card reveal"><h3>Python — اپ مرجع دسکتاپ</h3>
+      <span class="en">Python 3.8+</span>
+      <p>نسخه ویندوزی GCS با PySide6 و dronekit. رفتار دقیق پروتکل (فیلتر severity=6، فرمت پیام‌ها، send_operation) از همین کد بازسازی شده و کد سرور سمت پهپاد (Jetson) نیز از آن مشتق است.</p>
+      <div class="chips"><span class="chip a">PySide6</span><span class="chip a">dronekit</span><span class="chip a">pymavlink</span></div>
+    </div>
+    <div class="card reveal"><h3>Gradle KTS + XML — پیکربندی</h3>
+      <span class="en">Gradle Kotlin DSL</span>
+      <p>فایل‌های build با Kotlin DSL؛ منیفست و منابع با XML. همه نسخه‌های کتابخانه در build.gradle.kts متمرکز است.</p>
+      <div class="chips"><span class="chip c">build.gradle.kts</span><span class="chip c">AndroidManifest.xml</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- 02 BUILD -->
+<section id="build">
+  <div class="sec-head reveal"><span class="sec-num">[ 02 ]</span><h2>فایل APK چطور ساخته می‌شود؟</h2></div>
+  <p class="sec-desc reveal">زنجیره ساخت کاملاً استاندارد Android/Gradle است — بدون ابزار غیرمتعارف:</p>
+  <div class="grid2">
+    <div class="code reveal"><div class="code-bar">
+      <span class="dot" style="background:#ff5f56"></span><span class="dot" style="background:#ffbd2e"></span><span class="dot" style="background:#27c93f"></span>
+    </div>
+      <span class="c"># build debug APK</span><br>
+./gradlew :app:assembleDebug<br><br>
+<span class="c"># output</span><br>
+app/build/outputs/apk/debug/<span class="k">app-debug.apk</span><br><br>
+<span class="c"># install on device</span><br>
+adb install -r app-debug.apk<br><br>
+<span class="c"># unit tests</span><br>
+./gradlew :app:testDebugUnitTest
+    </div>
+    <div>
+      <div class="card reveal"><h3>Android Studio + Gradle Wrapper</h3>
+        <p>ساخت با <b>gradlew</b> و Android Gradle Plugin؛ کامپایل با <b>JDK 17</b>، <b>Kotlin 1.9.22</b> و افزونه کامپایلر Compose <b>1.5.8</b>. نسخه debug بدون minify و نسخه release با R8/ProGuard ساخته می‌شود.</p>
+      </div>
+      <div class="card reveal"><h3>KSP — پردازش Hilt در زمان کامپایل</h3>
+        <p>تزریق وابستگی Hilt با <b>KSP 1.9.22-1.0.17</b> تولید کد می‌شود (سریع‌تر از kapt).</p>
+        <div class="chips"><span class="chip">minSdk 26</span><span class="chip">targetSdk 34</span><span class="chip">com.dronegcs.app</span><span class="chip">versionName 1.0</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 03 PACKAGES -->
+<section id="packages">
+  <div class="sec-head reveal"><span class="sec-num">[ 03 ]</span><h2>پکیج‌ها و کتابخانه‌ها</h2></div>
+  <p class="sec-desc reveal">نسخه‌بندی کتابخانه‌های Compose از طریق Compose BOM 2024.05.00 انجام می‌شود.</p>
+  <div class="card reveal"><h3>🟢 Jetpack Compose — رابط کاربری</h3>
+    <p>کل UI به‌صورت declarative با Compose و Material 3: نوار بالایی HUD، داک کنترل (START/CANCEL/MAN↔AUTO)، اسلایدر Pitch و Zoom، اورلی‌های ویدیو (Crosshair، Reticle).</p>
+    <div class="chips"><span class="chip">compose-ui</span><span class="chip">material3</span><span class="chip">material-icons-extended</span><span class="chip">navigation-compose 2.7.6</span><span class="chip">activity-compose 1.8.2</span><span class="chip">lifecycle-runtime-compose 2.7.0</span></div>
+  </div>
+  <div class="card reveal"><h3>📡 ارتباط و پروتکل</h3>
+    <p>لینک داده با بلوتوث کلاسیک (SPP/RFCOMM) برقرار می‌شود و فریم‌های MAVLink v1/v2 به‌صورت دستی encode/decode می‌شوند — بدون کتابخانه آماده، برای کنترل کامل روی پروتکل سفارشی سرور پهپاد (پیام‌های Op:/Md: داخل STATUSTEXT).</p>
+    <div class="chips"><span class="chip a">Android Bluetooth SPP</span><span class="chip a">kotlinx-coroutines 1.7.1</span><span class="chip a">pymavlink ★ سمت پایتون</span><span class="chip a">dronekit ★ سمت پایتون</span></div>
+  </div>
+  <div class="card reveal"><h3>📷 ویدیو و دوربین</h3>
+    <p>دو منبع ویدیو: پیش‌نمایش دوربین گوشی با CameraX و استریم دوربین پهپاد با Media3/ExoPlayer روی RTSP (با force RTP-over-TCP برای رفع خرابی تصویر و watchdog برای رفع فریز استریم).</p>
+    <div class="chips"><span class="chip c">camera-camera2 1.3.1</span><span class="chip c">camera-view 1.3.1</span><span class="chip c">camera-lifecycle 1.3.1</span><span class="chip c">media3-exoplayer 1.2.1</span><span class="chip c">media3-exoplayer-rtsp 1.2.1</span><span class="chip c">media3-ui 1.2.1</span></div>
+  </div>
+  <div class="grid2">
+    <div class="card reveal"><h3>🧩 زیرساخت و ابزار</h3>
+      <div class="chips">
+        <span class="chip">hilt-android 2.50 (DI)</span><span class="chip">hilt-navigation-compose 1.1.0</span>
+        <span class="chip">coroutines-guava / rx3</span><span class="chip">timber 5.0.1</span>
+        <span class="chip">datastore-preferences 1.0.0</span><span class="chip">accompanist-permissions 0.34.0</span>
+        <span class="chip">core-ktx 1.12.0</span><span class="chip">rxjava3 3.1.6</span>
+      </div>
+    </div>
+    <div class="card reveal"><h3>🧪 تست</h3>
+      <div class="chips"><span class="chip">junit 4.13.2</span><span class="chip">test-ext:junit 1.1.5</span><span class="chip">espresso 3.5.1</span><span class="chip">compose ui-test-junit4</span></div>
+      <p style="margin-top:10px">تست واحد برای MavlinkProtocol، Command و VideoCoordinateMapper نوشته شده و سبز است.</p>
+    </div>
+  </div>
+  <div class="card reveal" style="border-color:rgba(255,179,0,.35)">
+    <h3 style="color:var(--amber)">🐍 پکیج‌های سمت پایتون (requirements.txt)</h3>
+    <div class="chips">
+      <span class="chip a">PySide6 ≥ 6.6</span><span class="chip a">opencv-python ≥ 4.8</span><span class="chip a">dronekit ≥ 2.9.2</span>
+      <span class="chip a">pyserial ≥ 3.5</span><span class="chip a">pymavlink ≥ 2.4.40</span><span class="chip a">future</span>
+    </div>
+    <p style="margin-top:10px">GUI دسکتاپ، اتصال MAVLink به FC و در نسخه سرور (Jetson روی پهپاد) همان کلاس‌ها نقش سرور وضعیت Op:/Md: را دارند.</p>
+  </div>
+</section>
+
+<!-- 04 ARCHITECTURE -->
+<section id="arch">
+  <div class="sec-head reveal"><span class="sec-num">[ 04 ]</span><h2>معماری و جریان داده</h2></div>
+  <p class="sec-desc reveal">معماری لایه‌ای MVVM با Clean Architecture — هر لایه فقط به لایه پایین‌تر وابسته است و DI با Hilt انجام می‌شود.</p>
+  <div class="flow reveal">
+    <div class="fnode"><span class="ico">🛰️</span><b>پهپاد (FC + Jetson)</b><small>ArduPilot · سرور وضعیت</small></div>
+    <div class="farrow">◀──▶</div>
+    <div class="fnode"><span class="ico">📶</span><b>SIYI Bluetooth</b><small>SPP / RFCOMM bridge</small></div>
+    <div class="farrow">◀──▶</div>
+    <div class="fnode"><span class="ico">🔗</span><b>Data Layer</b><small>BluetoothSppService · MavlinkFlightRepository</small></div>
+    <div class="farrow">◀──▶</div>
+    <div class="fnode"><span class="ico">🧠</span><b>ViewModel</b><small>Connection · Telemetry · Camera · Settings</small></div>
+    <div class="farrow">◀──▶</div>
+    <div class="fnode"><span class="ico">🖥️</span><b>UI (Compose)</b><small>TopBar · VideoSurface · ControlDock</small></div>
+  </div>
+  <div class="grid2">
+    <div class="card reveal"><h3>🔻 جریان دریافت (RX)</h3>
+      <p>فریم‌های خام MAVLink از بلوتوث خوانده می‌شوند → پارس در <b>MavlinkProtocol</b> (شامل reassembly چانک‌های STATUSTEXT نسخه v2) → فیلتر severity==6 و قفل روی vehicle sysId → به‌روزرسانی <b>FlightState</b> (Op/St/Md/Can و تلمتری) → انتشار با StateFlow به ViewModel → رندر HUD. سرور پهپاد به‌صورت سیستم مستقل MAVLink (sys=10) وضعیت ۱ هرتزی می‌فرستد.</p>
+    </div>
+    <div class="card reveal"><h3>🔺 جریان ارسال (TX)</h3>
+      <p>دستورات UI → <b>Command</b> (sealed class) → تبدیل به رشته پروتکل (START:TRUE، CANCEL:TRUE، MANUAL/AUTOMAT، Pos:x,y، Zoom:x.x …) → encode در STATUSTEXT (≤۵۰ بایت) → ارسال با retry ۵ مرتبه از بلوتوث. شروع/لغو عملیات کاملاً server-driven است: دکمه START فقط با اکوی Op: باز/قفل می‌شود.</p>
+    </div>
+  </div>
+  <div class="card reveal"><h3>🎯 Tap-to-Position</h3>
+    <p>ضربه روی ویدیو با <b>VideoCoordinateMapper</b> به مختصات 1280×720 دوربین پهپاد تبدیل می‌شود (با درنظر گرفتن حالت FILL_CENTER دوربین گوشی و FIT/Letterbox استریم RTSP) و به‌صورت <b>Pos:x,y</b> ارسال می‌شود. باگ stale-capture این مسیر با rememberUpdatedState رفع شد.</p>
+  </div>
+</section>
+
+<!-- 05 FILES -->
+<section id="files">
+  <div class="sec-head reveal"><span class="sec-num">[ 05 ]</span><h2>فایل‌های پروژه</h2></div>
+  <p class="sec-desc reveal">روی هر پوشه کلیک کنید تا باز شود — توضیح کوتاه کنار هر فایل آمده است.</p>
+  <div class="tree reveal">
+<details open><summary><span class="d">android/app/src/main/java/com/dronegcs/app/</span> — اپ اندروید (Kotlin)</summary>
+  <span class="f">DroneGCSApplication.kt<small>— نقطه ورود Hilt و init کردن Timber (لاگ)</small></span>
+  <span class="f">MainActivity.kt<small>— Activity اصلی؛ میزبان Compose و بررسی دسترسی‌ها</small></span>
+  <details><summary><span class="d">data/bluetooth/</span></summary>
+    <span class="f">BluetoothSppService.kt<small>— سرویس اتصال بلوتوث SPP؛ خواندن/نوشتن فریم‌ها، اتصال خودکار</small></span>
+    <span class="f">BluetoothLink.kt<small>— واسط انتزاعی لینک داده؛ انتشار وضعیت اتصال</small></span>
+  </details>
+  <details><summary><span class="d">data/mavlink/</span></summary>
+    <span class="f">MavlinkFlightRepository.kt<small>— قلب اپ: پارس HEARTBEAT/GPS/STATUSTEXT، فیلتر severity=6، watchdog باتری قلب، ساخت دستورات</small></span>
+  </details>
+  <details><summary><span class="d">data/video/</span></summary>
+    <span class="f">RtspVideoRepository.kt<small>— پلیر RTSP با Media3؛ RTP-over-TCP و watchdog شروع مجدد هنگام فریز</small></span>
+  </details>
+  <details><summary><span class="d">data/camera/</span></summary>
+    <span class="f">CameraXPreviewRepository.kt<small>— مدیریت پیش‌نمایش دوربین گوشی و زوم محلی</small></span>
+  </details>
+  <details><summary><span class="d">data/datastore/</span></summary>
+    <span class="f">SettingsRepository.kt<small>— ذخیره تنظیمات (آدرس RTSP، دستگاه قبلی) در DataStore</small></span>
+  </details>
+  <details><summary><span class="d">di/</span> — ماژول‌های تزریق وابستگی Hilt</summary>
+    <span class="f">BluetoothModule.kt / CameraModule.kt / MavlinkModule.kt / DataStoreModule.kt / CoroutineModule.kt<small>— فراهم‌سازی singleton ها و dispatcher ها</small></span>
+  </details>
+  <details><summary><span class="d">domain/model/</span></summary>
+    <span class="f">FlightState.kt<small>— مدل وضعیت پرواز: تلمتری + Op/St/Md/Can + آخرین زمان پیام سرور</small></span>
+    <span class="f">Command.kt<small>— دستورات (Start/Cancel/SetMode/Zoom/Pitch/Pos…) و رشته پروتکل هرکدام</small></span>
+    <span class="f">ConnectionState.kt / ConnectionUiState.kt / VideoSource.kt<small>— وضعیت اتصال، حالت UI اتصال، منبع ویدیو</small></span>
+  </details>
+  <details><summary><span class="d">domain/protocol/</span></summary>
+    <span class="f">MavlinkProtocol.kt<small>— encode/decode فریم MAVLink، CRC، چانک‌بندی STATUSTEXT، پارس رشته Op:..</small></span>
+    <span class="f">MavlinkCrcExtra.kt<small>— جدول CRC_EXTRA هر پیام MAVLink</small></span>
+  </details>
+  <details><summary><span class="d">ui/</span> — لایه نمایش</summary>
+    <span class="f">screens/MainScreen.kt<small>— صفحه اصلی: HUD، منطق START/CANCEL، مپ کردن ضربه ویدیو</small></span>
+    <span class="f">screens/OnboardingScreen.kt / Phase1TestScreen.kt<small>— راه‌اندازی اولیه و صفحه تست مرحله ۱</small></span>
+    <span class="f">navigation/AppNavGraph.kt<small>— مسیریابی بین صفحات</small></span>
+    <span class="f">components/video/VideoSurface.kt<small>— نمایش دوربین/RTSP + تشخیص ضربه (rememberUpdatedState)</small></span>
+    <span class="f">components/video/VideoCoordinateMapper.kt<small>— تبدیل مختصات ضربه به 1280×720 با احتساب Crop/Letterbox</small></span>
+    <span class="f">components/hud/TopBar.kt / TelemetryWidget.kt / CrosshairOverlay.kt / TapReticle.kt / HudPrimitives.kt<small>— نوار وضعیت، ویجت‌های تلمتری، اورلی‌های نشانه‌گیری</small></span>
+    <span class="f">components/controls/ControlDock.kt / BottomControlPanel.kt / PitchSlider.kt / ZoomPill.kt<small>— داک START/CANCEL/MAN↔AUTO و کنترل‌های PID/سرعت/زوم</small></span>
+    <span class="f">theme/Color.kt / Theme.kt / Type.kt / UiScale.kt<small>— تم فسفری سبز، فونت‌ها، مقیاس‌بندی UI</small></span>
+  </details>
+  <details><summary><span class="d">viewmodel/</span></summary>
+    <span class="f">ConnectionViewModel.kt<small>— اتصال/قطع/اتصال مجدد خودکار با backoff، ارسال دستورات</small></span>
+    <span class="f">TelemetryViewModel.kt / CameraViewModel.kt / SettingsViewModel.kt<small>— وضعیت پرواز، منبع ویدیو و زوم، تنظیمات</small></span>
+  </details>
+</details>
+  <details><summary><span class="d">app/src/test/…</span> — تست‌های واحد (JUnit)</summary>
+    <span class="f">MavlinkProtocolTest.kt / RealFrameTest.kt<small>— پارس فریم واقعی و چانک STATUSTEXT</small></span>
+    <span class="f">CommandTest.kt<small>— رشته پروتکل هر دستور</small></span>
+    <span class="f">VideoCoordinateMapperTest.kt<small>— دقت مپ ضربه در دو حالت FILL/FIT</small></span>
+  </details>
+</details>
+
+<details><summary><span class="d">/ (root)</span> — اپ پایتون و مستندات</summary>
+  <span class="f">main.py<small>— نقطه اجرای اپ دسکتاپ PySide6</small></span>
+  <details><summary><span class="d">core/</span></summary>
+    <span class="f">flight_interface.py<small>— ارسال دستورات با dronekit: send_operation، send_statustext (مرجع پروتکل)</small></span>
+    <span class="f">app_controller.py<small>— کنترلر اصلی اپ و اتصال UI به هسته</small></span>
+    <span class="f">camera_interface.py<small>— دریافت فریم‌های دوربین (OpenCV) برای دسکتاپ</small></span>
+  </details>
+  <details><summary><span class="d">ui/</span> — ویجت‌های PySide6</summary>
+    <span class="f">main_window.py<small>— پنجره اصلی ویندوزی GCS</small></span>
+    <span class="f">widgets.py / slider.py / slider_buttons_pitch.py / slider_buttons_zoom.py<small>— دکمه‌ها و اسلایدرهای سفارشی</small></span>
+    <span class="f">altitude_widget.py / battery_widget.py / hdop_widget.py / satellite_widget.py / mode_widget.py<small>— ویجت‌های تلمتری</small></span>
+  </details>
+  <span class="f">utils/frame_overlay.py<small>— رسم HUD (باتری، ارتفاع، Hdop) روی ویدیو</small></span>
+  <span class="f">tools/fc_verify.py<small>— اسکریپت بررسی قابلیت‌های FC (Lua، پورت companion)</small></span>
+  <span class="f">requirements.txt<small>— وابستگی‌های پایتون</small></span>
+  <details><summary><span class="d">assets/</span></summary>
+    <span class="f">drone.png / satellite.png / altitude.png / battery.png / people.png / sedan.png / plane-mode.png / balloon.png / gui_preview.png / app_icon.ico<small>— آیکون‌ها و منابع گرافیکی</small></span>
+  </details>
+  <details><summary><span class="d">*.md</span> — مستندات</summary>
+    <span class="f">README.md<small>— معرفی پروژه و راه‌اندازی</small></span>
+    <span class="f">Android_Drone_GCS_Build_Plan.md<small>— طرح کامل ساخت اپ اندروید (فازها، UI، پروتکل)</small></span>
+    <span class="f">projects_status.md<small>— گزارش وضعیت فاز به فاز</small></span>
+    <span class="f">HANDOFF.md / HANDOFF_NEW.md / SESSION_HANDOFF_MAVLINK_FIX.md<small>— خلاصه جلسات و یافته‌های دیباگ MAVLink</small></span>
+  </details>
+</details>
+</div>
+</section>
+
+<!-- 06 ROADMAP -->
+<section id="roadmap">
+  <div class="sec-head reveal"><span class="sec-num">[ 06 ]</span><h2>نقشه‌راه پروژه</h2></div>
+  <p class="sec-desc reveal">مسیر طی‌شده و گام‌های بعدی توسعه GCS:</p>
+  <div class="timeline">
+    <div class="tl-item done reveal"><span class="when">PHASE 1 — DONE</span><h4>پایه‌گذاری و اتصال <span class="badge done">✔ DONE</span></h4>
+      <p>بوت‌استرپ Compose + Hilt، اتصال بلوتوث SPP به SIYI، encode/decode دستی MAVLink، صفحه تست فاز ۱، اتصال مجدد خودکار با backoff.</p></div>
+    <div class="tl-item done reveal"><span class="when">PHASE 2 — DONE</span><h4>تلمتری و HUD <span class="badge done">✔ DONE</span></h4>
+      <p>پارس HEARTBEAT/GPS/GLOBAL_POSITION_INT، HUD شیشه‌ای با BAT/SAT/ALT/HDOP، تم فسفری، دستورات START/CANCEL/MODE/Zoom/Pitch روی STATUSTEXT.</p></div>
+    <div class="tl-item done reveal"><span class="when">PHASE 3 — DONE</span><h4>ویدیو <span class="badge done">✔ DONE</span></h4>
+      <p>دوربین گوشی با CameraX (FILL_CENTER) + استریم RTSP با Media3؛ رفع خرابی تصویر با RTP-over-TCP و watchdog فریز؛ مپ ضربه به 1280×720 با تست واحد.</p></div>
+    <div class="tl-item done reveal"><span class="when">PHASE 4 — DONE</span><h4>سنکرون وضعیت با سرور پهپاد <span class="badge done">✔ DONE</span></h4>
+      <p>دریافت STATUSTEXT severity=6 از سرور (sys=10)، چیپ MANUAL/AUTO فقط با اکوی Md:، قفل server-driven دکمه START با Op:، رفع باگ ارسال نشدن Pos (stale capture) و گیر کردن RUNNING در Op:0.</p></div>
+    <div class="tl-item next reveal"><span class="when">PHASE 5 — NEXT</span><h4>پایدارسازی و Release <span class="badge next">▶ NEXT</span></h4>
+      <p>امضای release APK + ProGuard، تست میدانی کامل (GPS Fix، Arming)، صدا/ویبره هشدارها، صفحه تنظیمات کامل، بهبود reconnect و شناسایی قطعی لینک.</p></div>
+    <div class="tl-item next reveal"><span class="when">PHASE 6 — PLANNED</span><h4>قابلیت‌های عملیاتی <span class="badge next">◇ PLANNED</span></h4>
+      <p>نقشه با موقعیت پهپاد (osmdroid)، نمایش مسیر/waypoint، ضبط ویدیو و اسکرین‌شات، OSD کامل، حالت شب، پشتیبانی چندزبانه (fa/en).</p></div>
+    <div class="tl-item next reveal"><span class="when">PHASE 7 — FUTURE</span><h4>مهاجرت پروتکل و مأموریت <span class="badge next">◇ FUTURE</span></h4>
+      <p>مهاجرت از STATUSTEXT سفارشی به COMMAND_LONG استاندارد MAVLink، برنامه‌ریزی مأموریت، شکستن محدودیت ۵۰ کاراکتری، چند وسیله نقله همزمان، آپدیت OTA.</p></div>
+  </div>
+</section>
+
+</div>
+
+<script>
+// reveal on scroll
+const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting)e.target.classList.add('in')}),{threshold:.12});
+document.querySelectorAll('.reveal').forEach(el=>io.observe(el));
+// counter animation
+const co=new IntersectionObserver(es=>es.forEach(e=>{
+  if(!e.isIntersecting)return; co.unobserve(e.target);
+  const t=+e.target.dataset.count; let s=null;
+  const step=ts=>{if(!s)s=ts;const p=Math.min((ts-s)/1200,1);
+    e.target.textContent=Math.floor(p*t)+(p===1?'+':'');if(p<1)requestAnimationFrame(step)};
+  requestAnimationFrame(step);
+}),{threshold:.5});
+document.querySelectorAll('[data-count]').forEach(el=>co.observe(el));
+</script>
+</body>
+</html>
