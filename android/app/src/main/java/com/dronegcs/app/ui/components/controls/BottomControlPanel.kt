@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -104,7 +105,8 @@ fun BottomControlPanel(
     flightState: FlightState,
     isConnected: Boolean,
     pidFields: PidFieldsState,
-    selection: SelectionState
+    selection: SelectionState,
+    onPitchPreset: (Float) -> Unit
 ) {
     // ---- PID fields (Python protocol keys) — hoisted in PidFieldsState ----
     fun f(key: String) = pidFields.values[key] ?: ""
@@ -165,7 +167,38 @@ fun BottomControlPanel(
                 Spacer(modifier = Modifier.weight(1f))
             }
 
-            // Row 3: Speed + Target dropdowns
+            // Row 3: pitch presets — one tap to a common gimbal angle. The edge
+            // slider can only move 1° per tap, so reaching 45° that way took 45
+            // taps; these make the common angles a single press. Negative angles
+            // are written with a minus sign (no Unicode minus: it is not ASCII and
+            // this project's strings go out over the wire in other places).
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                PITCH_PRESETS.forEach { preset ->
+                    OutlinedButton(
+                        // Route through the caller so the edge slider's display updates too; sending
+                        // straight from here left the slider showing the old angle.
+                        onClick = { onPitchPreset(preset) },
+                        modifier = Modifier.height(32.dp),
+                        contentPadding = PaddingValues(horizontal = 4.dp),
+                        shape = ChamferShape(5.dp)
+                    ) {
+                        Text(
+                            // %d needs an Int; preset is a Float, and passing it straight through throws
+                            // IllegalFormatConversionException and takes the app down.
+                            text = "${if (preset > 0) "+" else ""}${preset.toInt()}°",
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            // Row 4: Speed + Target dropdowns
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -270,6 +303,19 @@ private fun MiniPidField(
         }
     )
 }
+
+/**
+ * Common gimbal angles, offered as one-tap chips.
+ *
+ * The edge slider moves 1° per tap, which made a 45° change a 45-tap exercise,
+ * and its drag lands on a fractional angle. These cover the angles an operator
+ * actually frames with, and stay within the -90..90 range that
+ * Command.SetPitch enforces.
+ */
+private val PITCH_PRESETS = listOf(
+    0f, 15f, 30f, 45f, 60f, 90f,
+    -15f, -30f, -45f, -60f, -90f
+)
 
 /**
  * Speed preset dropdown (12 / 19 / 22 m/s). Sends the chosen speed immediately.

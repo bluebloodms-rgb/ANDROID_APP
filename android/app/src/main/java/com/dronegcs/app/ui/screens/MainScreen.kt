@@ -245,11 +245,15 @@ fun MainScreen(
         connectionViewModel.sendZoom(1f)
     }
 
-    fun onPitchSliderChange(value: Float) {
+    // [isRamping] is true while the operator is holding an arrow button. The ramp
+    // moves in 0.5° steps, which the 1° send threshold below would otherwise
+    // swallow — so a ramp sends every step. The ramp's own timing already caps
+    // that at ~10 sends/sec, which is what keeps the Bluetooth link sane.
+    fun onPitchSliderChange(value: Float, isRamping: Boolean = false) {
         displayPitch = value
         // Throttle: only send when the value moved by >= 1° since the last send.
         // Sends are safe no-ops without a link, so no isConnected gate here.
-        if (abs(value - lastSentPitch) >= 1f) {
+        if (isRamping || abs(value - lastSentPitch) >= 1f) {
             lastSentPitch = value
             connectionViewModel.sendPitch(value)
         }
@@ -352,7 +356,7 @@ fun MainScreen(
                     .width(56.dp)
                     .fillMaxHeight(0.6f),
                 pitch = displayPitch,
-                onPitchChange = { onPitchSliderChange(it) },
+                onPitchChange = { value, isRamping -> onPitchSliderChange(value, isRamping) },
                 enabled = true  // offline-safe: sends are no-ops without a link
             )
         }
@@ -413,7 +417,8 @@ fun MainScreen(
                     flightState = flightState,
                     isConnected = isConnected,
                     pidFields = pidFields,
-                    selection = selection
+                    selection = selection,
+                    onPitchPreset = { onPitchSliderChange(it) }
                 )
             }
             ControlDock(
