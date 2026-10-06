@@ -43,20 +43,43 @@ class RtspVideoRepository(
     private var watchdogJob: Job? = null
 
     private companion object {
-        // Restart the stream after this long stuck in BUFFERING.
-        const val STALL_RESTART_MS = 10_000L
+        // Restart the stream after this long stuck in BUFFERING. A drone AP on
+        // 2.4 GHz is local; a stall that has not recovered in 6 s is a dead
+        // session, not a slow one.
+        const val STALL_RESTART_MS = 6_000L
+        // Watchdog poll period. This is the granularity of stall detection, so a
+        // stall is noticed up to one poll late.
+        const val WATCHDOG_POLL_MS = 1_000L
         // Stall restarts allowed before the stream is declared dead. Restarting
         // forever means an unreachable drone looks identical to a slow one: the
         // operator gets an eternal spinner and never learns anything is wrong.
         const val MAX_STALL_RESTARTS = 1
         // TCP connect budget. Bounds the blackhole case — see awaitReachable.
-        const val CONNECT_TIMEOUT_MS = 5_000
-        // RTSP DESCRIBE/SETUP/PLAY read timeout, i.e. only AFTER the socket connects.
-        const val CONTROL_TIMEOUT_MS = 5_000L
+        const val CONNECT_TIMEOUT_MS = 2_000
+        // RTSP control-message budget (DESCRIBE/SETUP/PLAY), after the socket
+        // connects. NOTE: in media3 1.2.1 this value also drives RtspClient's
+        // KEEP-ALIVE interval, not a read timeout — the control reads are only
+        // bounded by the OS socket default. Keep it modest for that reason.
+        const val CONTROL_TIMEOUT_MS = 2_500L
         const val RTSP_DEFAULT_PORT = 554
+        // A host confirmed reachable this recently is not re-probed.
+        const val REACHABLE_CACHE_MS = 30_000L
+        // Live drift (ms) past which playback briefly speeds up to catch up.
+        const val CATCH_UP_THRESHOLD_MS = 600L
+        // Drift (ms) under which playback returns to normal speed.
+        const val CATCH_UP_RELAX_MS = 200L
+        const val CATCH_UP_SPEED = 1.1f
+        const val CATCH_UP_INTERVAL_MS = 2_000L
     }
 
-    // Last successfully-started URL, used by the stall watchdog to recover.
+    // host:port of the last endpoint that answered a probe, and when. Lets the
+    // steady state skip the pre-flight connect entirely — it exists to bound the
+    // blackhole case, not to be part of every successful start.
+    private var lastReachableHost: String? = null
+    private var lastReachableAtMs = 0L
+
+    // Last successfully-started URL, used by the stall watchdog to recover, and
+    // to tell a genuine URL change from a re-tap of the same stream.
     private var lastUrl: String? = null
 
     // Consecutive stall restarts since the stream last reached STATE_READY. A field,
@@ -115,14 +138,18 @@ class RtspVideoRepository(
         // media adds latency that never recovers (ExoPlayer defaults buffer 50s).
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                // Media3 enforces a hard floor on these values (older builds
-                // throw "minBufferMs cannot be less than ..." at player init,
-                // killing the stream). Use the smallest ALLOWED values: still
-                // far below ExoPlayer's 50s default, so RTSP stays low-latency.
+                // Media3's own defaults are 50 s / 50 s / 2500 ms / 5000 ms, which
+                // for a live RTSP feed means tens of seconds of latency that never
+                // recovers. Stay far below them.
+                //
+                // bufferForPlaybackMs = 0 is the important one: it is a hard delay
+                // BEFORE THE FIRST FRAME, not a network cost. At 1000 ms every
+                // stream start paid a full second of black before any picture.
+                // With 0 the first frame renders as soon as it decodes.
                 /* minBufferMs = */ 2000,
                 /* maxBufferMs = */ 5000,
-                /* bufferForPlaybackMs = */ 1000,
-                /* bufferForPlaybackAfterRebufferMs = */ 2000
+                /* bufferForPlaybackMs = */ 0,
+                /* bufferForPlaybackAfterRebufferMs = */ 500
             )
             .build()
         val exoPlayer = ExoPlayer.Builder(context)
@@ -155,25 +182,61 @@ class RtspVideoRepository(
         Timber.d("ExoPlayer initialized for RTSP")
     }
 
-    /** Live watchdog: restart the stream if it stalls (TCP can block silently
-     *  after a heavy loss burst; auto-recover instead of a frozen image), but give
-     *  up after [MAX_STALL_RESTARTS] attempts so an unreachable stream reports
-     *  itself instead of buffering forever. */
+    /** Live watchdog, two jobs of work:
+     *  - while BUFFERING past [STALL_RESTART_MS], restart the stream, but give up
+     *    after [MAX_STALL_RESTARTS] so an unreachable stream reports itself
+     *    instead of buffering forever;
+     *  - while playing, briefly speed up when live drift exceeds
+     *    [CATCH_UP_THRESHOLD_MS] so latency does not creep up during a flight.
+     *    Startup settings cannot help there — only actually watching the drift can.
+     */
     private fun startWatchdog() {
         // Idempotent: restartPlayback() -> startPlayback() -> startWatchdog() would
         // otherwise cancel the running job from inside itself and churn the loop.
         if (watchdogJob?.isActive == true) return
         var bufferingSinceMs = 0L
+        var lastCatchUpCheckMs = 0L
+        var catchingUp = false
         watchdogJob = mainScope.launch {
             while (isActive) {
-                delay(2000)
+                delay(WATCHDOG_POLL_MS)
                 val p = player ?: break
                 if (!p.playWhenReady) continue
                 val now = System.currentTimeMillis()
+
+                // Leaving BUFFERING must always clear the stall clock, before any
+                // early continue below — otherwise a stale timestamp from an
+                // earlier stall makes the next brief stall look long and triggers
+                // a spurious restart.
                 if (p.playbackState != ExoPlayer.STATE_BUFFERING) {
                     bufferingSinceMs = 0L
+                }
+
+                // --- Live drift correction (only while actually playing) ---
+                if (p.playbackState == ExoPlayer.STATE_READY) {
+                    // Back to normal speed if we stopped playing for any reason.
+                    if (catchingUp) {
+                        runCatching { p.setPlaybackSpeed(1.0f) }
+                        catchingUp = false
+                    }
+                    if (now - lastCatchUpCheckMs < CATCH_UP_INTERVAL_MS) continue
+                    lastCatchUpCheckMs = now
+                    val offsetMs = runCatching { p.currentLiveOffset }.getOrDefault(0L)
+                    if (catchingUp) {
+                        if (offsetMs <= CATCH_UP_RELAX_MS) {
+                            p.setPlaybackSpeed(1.0f)
+                            catchingUp = false
+                            Timber.d("Live offset ${offsetMs}ms - back to 1.0x")
+                        }
+                    } else if (offsetMs > CATCH_UP_THRESHOLD_MS) {
+                        p.setPlaybackSpeed(CATCH_UP_SPEED)
+                        catchingUp = true
+                        Timber.w("Live offset ${offsetMs}ms - catching up at ${CATCH_UP_SPEED}x")
+                    }
                     continue
                 }
+
+                if (p.playbackState != ExoPlayer.STATE_BUFFERING) continue
                 if (bufferingSinceMs == 0L) {
                     bufferingSinceMs = now
                     continue
@@ -253,18 +316,31 @@ class RtspVideoRepository(
                 _error.value = "Invalid RTSP url: $rtspUrl"
                 return@withContext false
             }
+            val endpoint = "$host:$port"
+            // Recently-confirmed endpoint: skip the pre-flight connect. This probe
+            // exists only to bound the blackhole case; on a working link it was an
+            // extra TCP round-trip before every real start.
+            if (endpoint == lastReachableHost &&
+                System.currentTimeMillis() - lastReachableAtMs < REACHABLE_CACHE_MS
+            ) {
+                Timber.d("RTSP endpoint recently reachable, skipping probe: $endpoint")
+                return@withContext true
+            }
             try {
                 Socket().use { socket ->
                     socket.connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS)
                 }
-                Timber.d("RTSP endpoint reachable: $host:$port")
+                lastReachableHost = endpoint
+                lastReachableAtMs = System.currentTimeMillis()
+                Timber.d("RTSP endpoint reachable: $endpoint")
                 true
             } catch (e: IOException) {
                 // The usual case: no route to the drone's subnet, or SYNs dropped.
-                Timber.e(e, "RTSP connect failed: $host:$port")
+                lastReachableHost = null
+                Timber.e(e, "RTSP connect failed: $endpoint")
                 _buffering.value = false
                 _isPlaying.value = false
-                _error.value = "Cannot reach $host:$port (${e.javaClass.simpleName})"
+                _error.value = "Cannot reach $endpoint (${e.javaClass.simpleName})"
                 false
             }
         }
@@ -312,6 +388,9 @@ class RtspVideoRepository(
         pendingUrl = rtspUrl
         // Operator-initiated start: previous stall attempts don't count against it.
         stallRestarts = 0
+        // A different URL means a different host: do not reuse the cached
+        // reachability of the previous one.
+        if (lastUrl != rtspUrl) lastReachableHost = null
         val generation = ++requestGeneration
         mainScope.launch {
             try {
@@ -336,6 +415,10 @@ class RtspVideoRepository(
         pendingUrl = null
         requestGeneration++
         watchdogJob?.cancel()
+        // Forget the endpoint: we deliberately stopped, so the next start must
+        // re-probe rather than trust a reachability claim about a session we
+        // just tore down.
+        lastReachableHost = null
         mainScope.launch {
             player?.stop()
         }
@@ -347,6 +430,7 @@ class RtspVideoRepository(
         pendingUrl = null
         requestGeneration++
         watchdogJob?.cancel()
+        lastReachableHost = null
         mainScope.launch {
             player?.release()
             player = null
