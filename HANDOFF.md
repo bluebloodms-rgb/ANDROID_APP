@@ -119,7 +119,8 @@ ui/components/hud/TopBar.kt              connection badge, mode chip, BAT/SAT/AL
 ui/components/hud/TargetSpeedChip.kt     selected AI target icon stacked over the speed value
 domain/model/TargetChoice.kt             shared TARGET_CHOICES/SPEED_PRESETS + SelectionState
 ui/components/controls/ControlDock.kt    slim bottom dock: chevron | START | CANCEL | MODE
-ui/components/controls/BottomControlPanel.kt  slide-up panel: PID rows, Speed/Target dropdowns
+ui/components/controls/BottomControlPanel.kt  slide-up panel: PID rows, pitch presets,
+                                         Speed/Target dropdowns
 ui/components/video/VideoSurface.kt      CameraX preview OR Media3 PlayerView (RTSP)
 viewmodel/ConnectionViewModel.kt         connect/disconnect/reconnect, send* wrappers
 data/bluetooth/BluetoothSppService.kt    foreground service, RFCOMM socket, read loop + write worker
