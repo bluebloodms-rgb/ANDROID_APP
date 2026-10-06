@@ -114,7 +114,10 @@ CANCEL `(1345,957)`.
 
 ```
 ui/screens/MainScreen.kt        (619 L)  permissions, control-panel visibility, RTSP + BT dialogs
-ui/components/hud/TopBar.kt              connection badge, mode chip, BAT/SAT/ALT/AGL chips, buttons
+ui/components/hud/TopBar.kt              connection badge, mode chip, BAT/SAT/ALT/AGL chips,
+                                         target+speed chip, buttons (row must FIT — no scroll)
+ui/components/hud/TargetSpeedChip.kt     selected AI target icon stacked over the speed value
+domain/model/TargetChoice.kt             shared TARGET_CHOICES/SPEED_PRESETS + SelectionState
 ui/components/controls/ControlDock.kt    slim bottom dock: chevron | START | CANCEL | MODE
 ui/components/controls/BottomControlPanel.kt  slide-up panel: PID rows, Speed/Target dropdowns
 ui/components/video/VideoSurface.kt      CameraX preview OR Media3 PlayerView (RTSP)
