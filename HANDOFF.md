@@ -243,11 +243,40 @@ first confirming the responder exists on the vehicle.
    worked? Custom FC firmware or Lua script reinstalled? Check the SiYI unit firmware.
 3. **RTSP H.264 decode** — the Media3 pipeline, restore and persistence all work offline and
    degrade gracefully, but **actual decode has never been observed** (no reachable stream). Verify
-   against the real SIYI stream.
+   against the real SIYI stream. **This is the one open item that also gates two unverified tuning
+   changes** (see §11a): `bufferForPlaybackMs = 0` (no 1 s black before the first frame — watch for
+   a momentary glitch on the opening frames) and the restored live-drift catch-up at 1.1x.
 4. **`Push` the branch** — `origin/android-gcs-bootstrap-77e8a` exists and is in sync; pushing
    needs credentials.
 5. Optional / user-driven: send PID values with START (currently display-only); landscape tuning;
    night colours; haptics on ARM/TAKEOFF confirm; restore anything lost with the Settings screen.
+
+### 11a. RTSP latency budget (all in `data/video/RtspVideoRepository.kt`)
+
+Five waits sat between "Start stream" and a picture. Current values, and what each costs:
+
+| Constant | Value | Role |
+|---|---|---|
+| `CONNECT_TIMEOUT_MS` | 2 000 ms | pre-flight probe; bounds the blackhole case. Measured 1.72 s to fail |
+| `CONTROL_TIMEOUT_MS` | 2 500 ms | **also drives RtspClient's KEEP-ALIVE interval in media3 1.2.1 — it does NOT bound the DESCRIBE/SETUP/PLAY reads**, those only have the OS socket default |
+| `STALL_RESTART_MS` | 6 000 ms | stall tolerated before a restart; give-up near 7 s |
+| `WATCHDOG_POLL_MS` | 1 000 ms | stall-detection granularity |
+| `bufferForPlaybackMs` | **0** | was 1000 ms — a hard delay before the FIRST frame, not a network cost |
+| `bufferForPlaybackAfterRebufferMs` | 500 ms | was 2000 |
+| `MAX_STALL_RESTARTS` | 1 | restarts before declaring the stream dead |
+| `REACHABLE_CACHE_MS` | 30 000 ms | a host confirmed reachable this recently skips the probe |
+
+**The probe is a hack, not a design.** ExoPlayer's connect is genuinely unbounded —
+`RtspClient.getSocket()` does `new Socket(host, port)` with no timeout and never calls
+`connect()` itself, so an unrouted host blocks ~130 s in the kernel with no exception.
+`setSocketFactory` would be the correct hook but **android.jar omits `javax.net.SocketFactory`**,
+so it is unreachable from Kotlin. Hence the pre-flight probe. If media3 or the SDK ever exposes
+it, replace `awaitReachable` with a socket factory and delete the extra round-trip.
+
+The **catch-up** branch in `startWatchdog` (1.1x above 600 ms drift, back to 1.0x under 200 ms) was
+described in an earlier session handoff but had been lost from the code; it is restored but
+**unverified without a live stream**. It is the only mechanism that addresses latency accumulating
+*during* a flight — every other value only affects startup.
 
 Lower-risk cleanups, any time:
 - `BluetoothSppService.kt:195-204` still dumps raw hex per chunk near the BT pipe inlet —
