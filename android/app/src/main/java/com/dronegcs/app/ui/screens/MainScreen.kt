@@ -81,6 +81,7 @@ import com.dronegcs.app.ui.theme.AvionicsAmber
 import com.dronegcs.app.ui.theme.UiScaleContainer
 import com.dronegcs.app.ui.theme.scaled
 import com.dronegcs.app.domain.model.ConnectionUiState
+import com.dronegcs.app.domain.model.SelectionState
 import com.dronegcs.app.domain.model.VideoSource
 import com.dronegcs.app.ui.components.controls.BottomControlPanel
 import com.dronegcs.app.ui.components.controls.PidFieldsState
@@ -196,6 +197,18 @@ fun MainScreen(
     var showControlPanel by remember { mutableStateOf(false) }
     // Hoisted PID field state: filled by BottomControlPanel, collected+cleared by START
     val pidFields = remember { PidFieldsState() }
+    // Shared optimistic target/speed selection: the control-panel dropdowns write
+    // it and the top-bar indicator reads it, so a tap shows up in both at once.
+    val selection = remember { SelectionState() }
+    // The drone's Cls:/Spd: echo is authoritative and clears any pending override.
+    LaunchedEffect(flightState.cls) {
+        selection.echoClass = flightState.cls
+        selection.pendingTarget = null
+    }
+    LaunchedEffect(flightState.spd) {
+        selection.echoSpeed = flightState.spd
+        selection.pendingSpeed = null
+    }
     // RUNNING is fully drone-driven: START is disabled only while the drone's
     // own echo reports Op:2. No local latch — if the drone never receives START,
     // the button stays START (no false "RUNNING").
@@ -295,6 +308,7 @@ fun MainScreen(
         TopBar(
             modifier = Modifier.align(Alignment.TopCenter),
             flightState = flightState,
+            selection = selection,
             // MANUAL/AUTO chip: ONLY the drone's Md: echo ("---" until the first
             // server status message arrives — never a local default).
             modeDisplay = if (flightState.lastStatusMessageMs > 0L) flightState.modeName else "---",
@@ -398,7 +412,8 @@ fun MainScreen(
                     connectionViewModel = connectionViewModel,
                     flightState = flightState,
                     isConnected = isConnected,
-                    pidFields = pidFields
+                    pidFields = pidFields,
+                    selection = selection
                 )
             }
             ControlDock(

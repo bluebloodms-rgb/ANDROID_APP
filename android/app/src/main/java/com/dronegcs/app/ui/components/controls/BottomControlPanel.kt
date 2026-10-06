@@ -38,7 +38,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
@@ -46,9 +45,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.dronegcs.app.R
-import com.dronegcs.app.domain.model.Command
 import com.dronegcs.app.domain.model.FlightState
+import com.dronegcs.app.domain.model.SelectionState
+import com.dronegcs.app.domain.model.SPEED_PRESETS
+import com.dronegcs.app.domain.model.TARGET_CHOICES
 import com.dronegcs.app.ui.theme.AlertRed
 import com.dronegcs.app.ui.theme.AvionicsAmber
 import com.dronegcs.app.ui.theme.PanelHairline
@@ -103,7 +103,8 @@ fun BottomControlPanel(
     connectionViewModel: ConnectionViewModel,
     flightState: FlightState,
     isConnected: Boolean,
-    pidFields: PidFieldsState
+    pidFields: PidFieldsState,
+    selection: SelectionState
 ) {
     // ---- PID fields (Python protocol keys) — hoisted in PidFieldsState ----
     fun f(key: String) = pidFields.values[key] ?: ""
@@ -170,8 +171,16 @@ fun BottomControlPanel(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
-                SpeedDropdown(flightState = flightState, connectionViewModel = connectionViewModel)
-                TargetDropdown(flightState = flightState, connectionViewModel = connectionViewModel)
+                SpeedDropdown(
+                    flightState = flightState,
+                    connectionViewModel = connectionViewModel,
+                    selection = selection
+                )
+                TargetDropdown(
+                    flightState = flightState,
+                    connectionViewModel = connectionViewModel,
+                    selection = selection
+                )
             }
         }
     }
@@ -262,38 +271,18 @@ private fun MiniPidField(
     )
 }
 
-private data class TargetChoice(
-    val cls: Int,
-    val label: String,
-    val iconRes: Int,
-    val target: Command.SetClass.TargetClass
-)
-
-private val targetChoices = listOf(
-    // Class numbers matching the Windows app: Balloon=0, Person=1, Car=2, Drone=3
-    TargetChoice(1, "Person", R.drawable.ic_person, Command.SetClass.TargetClass.PERSON),
-    TargetChoice(2, "Car", R.drawable.ic_car, Command.SetClass.TargetClass.CAR),
-    TargetChoice(0, "Balloon", R.drawable.ic_balloon, Command.SetClass.TargetClass.BALLOON),
-    TargetChoice(3, "Drone", R.drawable.ic_drone, Command.SetClass.TargetClass.DRONE)
-)
-
 /**
  * Speed preset dropdown (12 / 19 / 22 m/s). Sends the chosen speed immediately.
  */
 @Composable
 private fun SpeedDropdown(
     flightState: FlightState,
-    connectionViewModel: ConnectionViewModel
+    connectionViewModel: ConnectionViewModel,
+    selection: SelectionState
 ) {
-    val options = listOf(12f, 19f, 22f)
+    val options = SPEED_PRESETS
     var menuOpen by remember { mutableStateOf(false) }
-    // Optimistic selection: update immediately on click; the FC echo (Spd:..)
-    // replaces it when it arrives, and any echo clears the pending override.
-    var pendingSpeed by remember { mutableStateOf<Float?>(null) }
-    LaunchedEffect(flightState.spd) { if (flightState.spd != null) pendingSpeed = null }
-    val current = pendingSpeed
-        ?: flightState.spd?.takeIf { it in options }
-        ?: options.first()
+    val current = selection.speed
 
     Box {
         OutlinedButton(
@@ -321,7 +310,7 @@ private fun SpeedDropdown(
                     text = { Text("%.0f m/s".format(s), fontWeight = FontWeight.Bold) },
                     onClick = {
                         menuOpen = false
-                        pendingSpeed = s
+                        selection.pendingSpeed = s
                         connectionViewModel.sendSpeed(s)
                     }
                 )
@@ -337,16 +326,11 @@ private fun SpeedDropdown(
 @Composable
 private fun TargetDropdown(
     flightState: FlightState,
-    connectionViewModel: ConnectionViewModel
+    connectionViewModel: ConnectionViewModel,
+    selection: SelectionState
 ) {
     var menuOpen by remember { mutableStateOf(false) }
-    // Optimistic selection: update immediately on click; the FC echo (Cls:..)
-    // replaces it when it arrives, and any echo clears the pending override.
-    var pendingTarget by remember { mutableStateOf<Command.SetClass.TargetClass?>(null) }
-    LaunchedEffect(flightState.cls) { if (flightState.cls != null) pendingTarget = null }
-    val current = targetChoices.firstOrNull { it.target == pendingTarget }
-        ?: targetChoices.firstOrNull { it.cls == flightState.cls }
-        ?: targetChoices.first()
+    val current = selection.target
 
     Box {
         OutlinedButton(
@@ -376,7 +360,7 @@ private fun TargetDropdown(
             )
         }
         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-            targetChoices.forEach { choice ->
+            TARGET_CHOICES.forEach { choice ->
                 DropdownMenuItem(
                     leadingIcon = {
                         Icon(
@@ -388,7 +372,7 @@ private fun TargetDropdown(
                     text = { Text(choice.label) },
                     onClick = {
                         menuOpen = false
-                        pendingTarget = choice.target
+                        selection.pendingTarget = choice.target
                         connectionViewModel.sendClass(choice.target)
                     }
                 )

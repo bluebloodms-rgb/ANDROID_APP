@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.sp
 import com.dronegcs.app.R
 import com.dronegcs.app.domain.model.ConnectionState
 import com.dronegcs.app.domain.model.FlightState
+import com.dronegcs.app.domain.model.SelectionState
 import com.dronegcs.app.ui.theme.AlertRed
 import com.dronegcs.app.ui.theme.AvionicsAmber
 import com.dronegcs.app.ui.theme.PanelHairline
@@ -50,6 +51,7 @@ import com.dronegcs.app.ui.theme.scaled
 fun TopBar(
     modifier: Modifier = Modifier,
     flightState: FlightState,
+    selection: SelectionState,
     modeDisplay: String = "---",
     onConnectClick: () -> Unit,
     onDisconnectClick: () -> Unit,
@@ -162,6 +164,10 @@ fun TopBar(
                 unit = "m",
                 compact = narrow
             )
+
+            // Selected AI target icon with the flight speed stacked beneath it, in
+            // one narrow slot so the row keeps fitting without horizontal scroll.
+            TargetSpeedChip(selection = selection, compact = narrow)
 
             Spacer(modifier = Modifier.width(4.dp))
 
