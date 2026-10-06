@@ -353,8 +353,8 @@ fun MainScreen(
         ) {
             PitchSlider(
                 modifier = Modifier
-                    .width(56.dp)
-                    .fillMaxHeight(0.6f),
+                    .width(80.dp)
+                    .fillMaxHeight(0.75f),
                 pitch = displayPitch,
                 onPitchChange = { value, isRamping -> onPitchSliderChange(value, isRamping) },
                 enabled = true  // offline-safe: sends are no-ops without a link
@@ -417,8 +417,7 @@ fun MainScreen(
                     flightState = flightState,
                     isConnected = isConnected,
                     pidFields = pidFields,
-                    selection = selection,
-                    onPitchPreset = { onPitchSliderChange(it) }
+                    selection = selection
                 )
             }
             ControlDock(
