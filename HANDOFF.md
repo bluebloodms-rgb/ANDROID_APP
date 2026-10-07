@@ -108,8 +108,8 @@ adb shell run-as com.dronegcs.app cat files/datastore/settings.preferences_pb | 
 Compose nodes surface as `text=` (chips, button labels) and/or `content-desc=` (icon-only
 controls); a tappable parent often shows up as a **separate empty-text
 `clickable="true"` node**, so dump the XML and read `bounds` rather than assuming. Last
-known tap coords in the final layout: START `(587,957)`, CANCEL `(1345,957)`, TopBar
-Bluetooth status/connect chip `(1315,148)`, RTSP chip `(1449,148)`.
+known tap coords in the final layout: START `(587,957)`, CANCEL `(1345,957)`, mode button
+`(1976,974)`, TopBar Bluetooth status/connect chip `(1315,148)`, RTSP chip `(1449,148)`.
 
 ---
 
@@ -117,14 +117,18 @@ Bluetooth status/connect chip `(1315,148)`, RTSP chip `(1449,148)`.
 
 ```
 ui/screens/MainScreen.kt        (619 L)  permissions, control-panel visibility, RTSP + BT dialogs
-ui/components/hud/TopBar.kt              mode chip, BAT/SAT/ALT/AGL/HDG chips, target+speed chip,
-                                         BT status chip + RTSP chip (icon over action word, both
-                                         state-coloured) — row must FIT, no scroll
+ui/components/hud/TopBar.kt              fc-mode chip (ALT_HOLD), BAT/SAT/ALT/AGL/HDG chips,
+                                         target+speed chip, BT status chip + RTSP chip (icon over
+                                         action word, both state-coloured) — row must FIT, no scroll
 ui/components/hud/TargetSpeedChip.kt     selected AI target icon stacked over the speed value
-domain/model/TargetChoice.kt             shared TARGET_CHOICES/SPEED_PRESETS + SelectionState
+domain/model/TargetChoice.kt             shared TARGET_CHOICES/SPEED_PRESETS + SelectionState;
+                                         every choice carries its icon COLOUR (Balloon =
+                                         AlertRed, Person/Car/Drone = ElectricBlue)
 ui/components/controls/ControlDock.kt    slim bottom dock: chevron | START | CANCEL | MODE
-                                         (label stays "MAN↔AUTO"; colour = echoed mode:
-                                         green MANUAL / amber AUTO / white no-echo-yet)
+                                         (panel fill + 1dp border so it reads as a button; the
+                                         label is SEGMENTED "MANUAL | AUTO" — the drone-echoed
+                                         state gets a 2dp border + bold + green/amber, the other
+                                         fades; no echo yet = both faded)
 ui/components/controls/BottomControlPanel.kt  slide-up panel: PID rows, Speed/Target dropdowns
                                          Speed/Target dropdowns
 ui/components/video/VideoSurface.kt      CameraX preview OR Media3 PlayerView (RTSP)
@@ -201,7 +205,14 @@ Known quirks:
 | **HDG** (compass heading) | `AHRS2` (178) | `yaw` f32 @8 rad → deg 0..360 (0 = north) — **primary** |
 | HDG fallback | `GLOBAL_POSITION_INT` (33) | `hdg` u16 @26 centideg, `0xFFFF` = unknown; **only** writes when AHRS2 has been silent > `HEADING_FALLBACK_STALE_MS` (2 s) so two live sources can't fight over the chip |
 
-Heartbeat watchdog: 5 s timeout, and only fires if a heartbeat was ever seen.
+Heartbeat watchdog: 5 s timeout, and only fires if a heartbeat was ever seen. It is also the
+**reconciler** between the link and `flightState.connectionState`: every 1 s tick re-mirrors the
+Bluetooth link state (restoring `Connected` if the link is alive, or `Disconnected` if it dropped).
+A disconnect/non-Connected state also **clears `lastHeartbeat`** — carrying a stale timestamp
+across a reconnect made the watchdog stamp `Disconnected("Heartbeat timeout")` ~0.7 s after a
+fresh connection, while the link StateFlow never re-emitted (it was still `Connected`), so the
+chip stayed red forever with telemetry flowing. That was the "CONNECT shows while connected"
+bug; fixed in the same session as the segmented mode button.
 `FlightState.fcModeName` maps ArduPilot Copter custom_mode 0..26 to names.
 
 Heading decoders are unit-tested pure functions in `MavlinkProtocol`
@@ -254,8 +265,10 @@ first confirming the responder exists on the vehicle.
    over the real link. `Pos:` tap + reticle needs **visual** confirmation — the canvas exposes no
    accessibility node. Also verify the **HDG chip** leaves `--` and tracks 0..360° + cardinal as
    the vehicle yaws (it is decoded from `AHRS2.yaw`, which is unobserved beyond a single capture),
-   and the **dock mode button colour** flipping green (MANUAL) / amber (AUTO) with the `Md:`
-   echo — it sits neutral white until the first echo arrives.
+   and the **dock mode button's segmented MANUAL|AUTO state** moving its 2dp border + bold text
+   to the echoed mode (green MANUAL / amber AUTO) with the `Md:` echo — the bench FC never
+   sends `Md:` (only the Jetson server's sev-6 `Op:..,Md:..` stream does), so on this link both
+   segments stay faded indefinitely, which is expected, not a bug.
 2. **Confirm the `Op:` responder** — same drone and same firmware build as when the Windows app
    worked? Custom FC firmware or Lua script reinstalled? Check the SiYI unit firmware.
 3. **RTSP H.264 decode** — the Media3 pipeline, restore and persistence all work offline and
@@ -335,6 +348,11 @@ Lower-risk cleanups, any time:
   Consequence: the device name (SiYI …) is no longer shown in the TopBar — it still appears in
   the connect dialog and the connecting overlay.
 - Phone-camera front/back and `DirectionalPad.kt` are gone.
+- **TopBar MANUAL/AUTO chip** — removed by user request; the echoed mode is now shown ONLY as
+  the segmented state inside the dock's mode button. Do not re-add a top mode chip.
+- **Old balloon/drone glyphs** — `ic_balloon` was a Material map-pin and `ic_drone` a wireframe
+  cube; both redrawn (envelope + ropes + basket / top-view quadcopter with 4 rotor rings,
+  structurally verified: 4 enclosed ring holes). Do not restore the old paths.
 
 ---
 
