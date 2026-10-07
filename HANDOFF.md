@@ -280,13 +280,18 @@ described in an earlier session handoff but had been lost from the code; it is r
 *during* a flight — every other value only affects startup.
 
 Lower-risk cleanups, any time:
-- `BluetoothSppService.kt:195-204` still dumps raw hex per chunk near the BT pipe inlet —
-  Timber spam and GC pressure (micro-latency). Throttle to DEBUG-only or drop; the repository
-  already logs parsed messages.
-- `.scaled()` is **already applied** to `TopBar`, `BottomControlPanel`, `ControlDock`, `ZoomPill`
-  and `PitchSlider` (older docs list this as pending — it is done). Still unscaled and worth
-  finishing for tablet support: `CrosshairOverlay`, `HudPrimitives`, `TapReticle`,
-  `TelemetryWidget`, `VideoSurface`, `OnboardingScreen`. Keep touch targets >= 44 dp.
+- `BluetoothSppService.kt` hex-dump of the first RX chunks was removed (was
+  `:195-204`): Timber spam + GC pressure at the BT pipe inlet. The repository already
+  logs parsed messages; first-chunk Timber.d remains.
+- `.scaled()` is now applied to **all** remaining known components: `TopBar`,
+  `BottomControlPanel`, `ControlDock`, `ZoomPill`, `PitchSlider` (earlier) plus
+  `CrosshairOverlay`, `HudPrimitives`, `TapReticle`, `TelemetryWidget`,
+  `VideoSurface` (error/buffering/empty overlays), `OnboardingScreen`.
+  Pattern: scale in the composable scope — `.scaled()` is `@Composable` and is NOT
+  callable inside a Canvas `DrawScope` lambda; compute `with(LocalDensity.current) {
+  x.dp.scaled().toPx() }` outside and pass plain Floats in. `Modifier.hudCornerTicks()`
+  is a dead, non-composable helper, so it cannot call `.scaled()`; callers must pass
+  pre-scaled `Dp`s. Keep touch targets >= 44 dp.
 - Deliberate dead code: `ui/screens/Phase1TestScreen.kt` (routed in `AppNavGraph.kt` but
   unreachable), `MavlinkProtocol.encodeCommandLong()` and `parseStateString()`.
 
