@@ -57,9 +57,11 @@ import com.dronegcs.app.ui.theme.scaled
  * The full PID / speed / target panel slides up above this dock (slider-style),
  * toggled by [onExpandClick]; [expanded] flips the chevron.
  *
- * The mode DISPLAY chip (MANUAL/AUTO from the drone's Md: echo) lives in the
- * TOP BAR — this dock only hosts the SWITCH action button. SWITCH sends the
- * mode-change command; the displayed mode updates only from the drone's echo.
+ * The mode DISPLAY chip (MANUAL/AUTO from the drone's Md: echo) also lives in
+ * the TOP BAR; [modeDisplay] feeds the SWITCH button here, whose COLOUR reports
+ * the current mode while the label stays the static toggle word. SWITCH sends
+ * the mode-change command; the displayed mode updates only from the drone's
+ * echo (never locally).
  */
 @Composable
 fun ControlDock(
@@ -68,6 +70,7 @@ fun ControlDock(
     expanded: Boolean = false,
     startEnabled: Boolean = true,
     startSending: Boolean = false,
+    modeDisplay: String = "---",
     onStartClick: () -> Unit,
     onCancelClick: () -> Unit,
     onSwitchModeClick: () -> Unit,
@@ -119,15 +122,22 @@ fun ControlDock(
                 onClick = onCancelClick,
                 modifier = Modifier.weight(1f)
             )
-            // SWITCHER: sends the mode-change command (MAN<->AUTO); the displayed
-            // mode is the MODE chip in the TOP BAR and updates only from the
-            // drone's Md: echo.
+            // SWITCHER: sends the mode-change command (MAN<->AUTO). The label is
+            // the static toggle word; the COLOUR reports the drone-echoed mode
+            // (green = MANUAL, amber = AUTO, white = no echo yet), mirroring the
+            // MODE chip in the TOP BAR. It flips only when the drone's periodic
+            // Md: echo confirms the change — never locally.
+            val modeTint = when (modeDisplay) {
+                "MANUAL" -> PhosphorGreen
+                "AUTO" -> AvionicsAmber
+                else -> Color.White
+            }
             DockButton(
                 text = "MAN↔AUTO",
                 container = Color.Transparent,
                 enabled = isConnected,
-                border = BorderStroke(1.dp, AvionicsAmber),
-                textColor = AvionicsAmber,
+                border = BorderStroke(1.dp.scaled(), modeTint),
+                textColor = modeTint,
                 onClick = onSwitchModeClick,
                 modifier = Modifier.weight(1f)
             )

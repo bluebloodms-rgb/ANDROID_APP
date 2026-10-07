@@ -25,7 +25,6 @@ import androidx.compose.material.icons.filled.BluetoothDisabled
 import androidx.compose.material.icons.filled.BluetoothSearching
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -42,6 +41,7 @@ import com.dronegcs.app.R
 import com.dronegcs.app.domain.model.ConnectionState
 import com.dronegcs.app.domain.model.FlightState
 import com.dronegcs.app.domain.model.SelectionState
+import com.dronegcs.app.domain.model.VideoSource
 import com.dronegcs.app.ui.theme.AlertRed
 import com.dronegcs.app.ui.theme.AvionicsAmber
 import com.dronegcs.app.ui.theme.PanelHairline
@@ -53,8 +53,9 @@ import com.dronegcs.app.ui.theme.BackgroundDark
 import com.dronegcs.app.ui.theme.scaled
 
 /**
- * Compact top telemetry bar: telemetry chips plus the single Bluetooth
- * status/connect control (icon doubles as the connect/disconnect button).
+ * Compact top telemetry bar: telemetry chips plus the two stateful controls —
+ * the Bluetooth status/connect chip and the RTSP video chip (icon with the
+ * action word underneath, so both read as buttons).
  * Handles status-bar insets so it never draws under system UI on any Android version.
  */
 @Composable
@@ -63,6 +64,10 @@ fun TopBar(
     flightState: FlightState,
     selection: SelectionState,
     modeDisplay: String = "---",
+    videoSource: VideoSource = VideoSource.None,
+    rtspPlaying: Boolean = false,
+    rtspBuffering: Boolean = false,
+    rtspError: String? = null,
     onConnectClick: () -> Unit,
     onDisconnectClick: () -> Unit,
     onRtspClick: () -> Unit = {}
@@ -250,13 +255,63 @@ fun TopBar(
                 }
             }
 
-            IconButton(onClick = onRtspClick, modifier = Modifier.size(36.dp)) {
-                Icon(
-                    imageVector = Icons.Default.Videocam,
-                    contentDescription = "Configure RTSP",
-                    tint = Color.White,
-                    modifier = Modifier.size(20.dp)
-                )
+            // RTSP video chip — same construction as the Bluetooth chip above
+            // (bordered chamfered surface, icon over the action word) so both
+            // read as buttons. The colour reports the video pipeline state,
+            // mirroring the status text inside the RTSP dialog:
+            //   red = stream error, amber = buffering (spins) / starting,
+            //   green = streaming, white = phone camera or no source.
+            val videoShape = ChamferShape(6.dp.scaled())
+            val videoTint = when {
+                videoSource !is VideoSource.RtspStream -> Color.White
+                rtspError != null -> AlertRed
+                rtspBuffering || !rtspPlaying -> AvionicsAmber
+                else -> PhosphorGreen
+            }
+            Surface(
+                modifier = Modifier
+                    .clip(videoShape)
+                    .clickable(onClick = onRtspClick),
+                shape = videoShape,
+                color = PanelTranslucent,
+                border = BorderStroke(1.dp.scaled(), videoTint)
+            ) {
+                val videoSpinDeg = if (videoSource is VideoSource.RtspStream &&
+                    rtspBuffering && rtspError == null
+                ) {
+                    rememberInfiniteTransition(label = "rtspSpin").animateFloat(
+                        initialValue = 0f,
+                        targetValue = 360f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(durationMillis = 1200, easing = LinearEasing)
+                        ),
+                        label = "rtspSpinDeg"
+                    ).value
+                } else {
+                    0f
+                }
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(
+                        horizontal = if (narrow) 6.dp.scaled() else 8.dp.scaled(),
+                        vertical = if (narrow) 2.dp.scaled() else 3.dp.scaled()
+                    )
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Videocam,
+                        contentDescription = null, // the action word below is the label
+                        tint = videoTint,
+                        modifier = Modifier
+                            .size(if (narrow) 16.dp.scaled() else 18.dp.scaled())
+                            .rotate(videoSpinDeg)
+                    )
+                    Text(
+                        text = "RTSP",
+                        color = videoTint,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = if (narrow) 8.sp else 9.sp
+                    )
+                }
             }
         }
     }

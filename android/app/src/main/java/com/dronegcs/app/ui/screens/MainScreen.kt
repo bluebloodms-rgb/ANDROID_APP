@@ -145,6 +145,10 @@ fun MainScreen(
     // 2024.05.00); SnackbarHostState has a public constructor, so remember it by hand.
     val snackbarHostState = remember { SnackbarHostState() }
     val rtspError by cameraViewModel.rtspError.collectAsStateWithLifecycle()
+    // Stream state for the TopBar RTSP chip (icon + "RTSP" word, coloured like
+    // the status text inside the config dialog).
+    val rtspPlaying by cameraViewModel.isRtspPlaying.collectAsStateWithLifecycle()
+    val rtspBuffering by cameraViewModel.rtspBuffering.collectAsStateWithLifecycle()
     var rtspStartRequested by remember { mutableStateOf(false) }
 
     LaunchedEffect(rtspError) {
@@ -309,13 +313,20 @@ fun MainScreen(
             )
         }
 
+        // MANUAL/AUTO: ONLY the drone's Md: echo ("---" until the first server
+        // status message arrives — never a local default). One val shared by the
+        // TopBar chip and the ControlDock mode button so they cannot disagree.
+        val modeDisplay = if (flightState.lastStatusMessageMs > 0L) flightState.modeName else "---"
+
         TopBar(
             modifier = Modifier.align(Alignment.TopCenter),
             flightState = flightState,
             selection = selection,
-            // MANUAL/AUTO chip: ONLY the drone's Md: echo ("---" until the first
-            // server status message arrives — never a local default).
-            modeDisplay = if (flightState.lastStatusMessageMs > 0L) flightState.modeName else "---",
+            modeDisplay = modeDisplay,
+            videoSource = videoSource,
+            rtspPlaying = rtspPlaying,
+            rtspBuffering = rtspBuffering,
+            rtspError = rtspError,
             onConnectClick = {
                 connectionViewModel.refreshBondedDevices()
                 showConnectDialog = true
@@ -424,6 +435,7 @@ fun MainScreen(
                 modifier = Modifier.fillMaxWidth(),
                 isConnected = isConnected,
                 expanded = showControlPanel,
+                modeDisplay = modeDisplay,
                 // Drone-driven: disabled ONLY while the drone reports Op:2.
                 // "SENDING…" shows briefly after a tap (until the echo arrives).
                 startEnabled = flightState.op != 2,
