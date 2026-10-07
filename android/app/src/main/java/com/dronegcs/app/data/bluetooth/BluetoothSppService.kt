@@ -142,7 +142,10 @@ class BluetoothSppService : Service() {
                     link.publishState(ConnectionState.Connected(device.name ?: "Unknown", device.address))
                     Timber.d("Connected to ${device.name} (${device.address})")
                     startReadLoop()
-                    startWriteWorker()
+                    // Write worker is started ONCE in onCreate(); starting a
+                    // second one here duplicated every frame sent (two workers
+                    // racing on the same channel) and the disconnect path only
+                    // cancelled one of them.
                     updateNotification()
                 } catch (e: IOException) {
                     Timber.e(e, "Connection failed")
@@ -235,7 +238,9 @@ class BluetoothSppService : Service() {
         isConnected = false
         connectJob?.cancel()
         readJob?.cancel()
-        writeJob?.cancel()
+        // Deliberately NOT cancelling writeJob: the single write worker started
+        // in onCreate() must outlive disconnects (it drops frames while
+        // !isConnected and picks them up again on the next connection).
         closeSocket()
         bluetoothDevice = null
     }
