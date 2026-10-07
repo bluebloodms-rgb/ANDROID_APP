@@ -122,8 +122,9 @@ ui/components/hud/TopBar.kt              fc-mode chip (ALT_HOLD), BAT/SAT/ALT/AG
                                          action word, both state-coloured) — row must FIT, no scroll
 ui/components/hud/TargetSpeedChip.kt     selected AI target icon stacked over the speed value
 domain/model/TargetChoice.kt             shared TARGET_CHOICES/SPEED_PRESETS + SelectionState;
-                                         every choice carries its icon COLOUR (Balloon =
-                                         AlertRed, Person/Car/Drone = ElectricBlue)
+                                         every choice carries its icon COLOUR, one per class:
+                                         Balloon = AlertRed, Person = PhosphorGreen,
+                                         Car = AvionicsAmber, Drone = ElectricBlue
 ui/components/controls/ControlDock.kt    slim bottom dock: chevron | START | CANCEL | MODE
                                          (panel fill + 1dp border so it reads as a button; the
                                          label is SEGMENTED "MANUAL | AUTO" — the drone-echoed
