@@ -164,6 +164,15 @@ fun TopBar(
                 unit = "m",
                 compact = narrow
             )
+            // Compass heading (angle relative to north): AHRS2.yaw primary,
+            // GLOBAL_POSITION_INT.hdg only as a stale-source fallback.
+            TelemetryWidget(
+                iconRes = R.drawable.ic_compass,
+                label = "HDG",
+                value = flightState.heading?.let { "${Math.round(it) % 360}°" } ?: "--",
+                unit = flightState.headingCardinal ?: "",
+                compact = narrow
+            )
 
             // Selected AI target icon with the flight speed stacked beneath it, in
             // one narrow slot so the row keeps fitting without horizontal scroll.

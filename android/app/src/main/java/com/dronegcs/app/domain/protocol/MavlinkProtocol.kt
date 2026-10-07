@@ -280,6 +280,43 @@ object MavlinkProtocol {
         return MavlinkMessage(seq, sysId, compId, msgId, payload)
     }
 
+    // --- Telemetry field decoders ---
+
+    /**
+     * AHRS2.yaw -> compass degrees.
+     *
+     * Wire layout (msg id 178): roll(f32)@0 pitch(f32)@4 yaw(f32)@8
+     * altitude(f32)@12 lat(i32)@16 lon(i32)@20 status(u8)@24.
+     *
+     * yaw is radians, -pi..pi, 0 = north, positive = clockwise, which maps
+     * directly onto compass degrees. Returns null when the payload is too
+     * short or the value is not finite / absurd, so one garbage frame cannot
+     * poison the heading chip.
+     */
+    internal fun decodeAhrs2YawDeg(payload: ByteArray): Float? {
+        if (payload.size < 12) return null
+        val yaw = java.nio.ByteBuffer.wrap(payload, 8, 4)
+            .order(java.nio.ByteOrder.LITTLE_ENDIAN).float
+        if (!yaw.isFinite() || kotlin.math.abs(yaw) > 4f * Math.PI) return null
+        val deg = Math.toDegrees(yaw.toDouble()).toFloat().rem(360f)
+        return if (deg < 0f) deg + 360f else deg
+    }
+
+    /**
+     * GLOBAL_POSITION_INT.hdg -> compass degrees.
+     *
+     * Wire layout tail: vx(i16)@20 vy(i16)@22 vz(i16)@24 hdg(u16)@26,
+     * centidegrees, 0xFFFF = "unknown" per the MAVLink spec.
+     * Returns null for short payloads or the unknown sentinel.
+     */
+    internal fun decodeGlobalPositionHdgDeg(payload: ByteArray): Float? {
+        if (payload.size < 28) return null
+        val raw = (payload[26].toInt() and 0xFF) or
+                  ((payload[27].toInt() and 0xFF) shl 8)
+        if (raw == 0xFFFF) return null
+        return raw / 100f
+    }
+
     // --- Private helpers ---
 
     private var sequenceCounter = 0

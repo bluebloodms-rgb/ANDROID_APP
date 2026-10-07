@@ -32,6 +32,12 @@ data class FlightState(
     val hdop: Float? = null,
     val mode: String? = null,
     val satellites: Int? = null,
+    // Compass heading in degrees 0..360 (0 = north, clockwise). Primary source
+    // is AHRS2.yaw; GLOBAL_POSITION_INT.hdg only fills in when stale.
+    val heading: Float? = null,
+    // Freshness of the PRIMARY heading source (AHRS2). 0 = never seen. The
+    // fallback source must not fight the primary one, so it needs its own clock.
+    val lastAhrs2HeadingMs: Long = 0,
 
     // Heartbeat tracking
     val lastHeartbeat: Long = 0,
@@ -95,7 +101,8 @@ data class FlightState(
         altitudeAgl: Float? = null,
         hdop: Float? = null,
         mode: String? = null,
-        satellites: Int? = null
+        satellites: Int? = null,
+        heading: Float? = null
     ): FlightState {
         return copy(
             battery = battery ?: this.battery,
@@ -103,7 +110,8 @@ data class FlightState(
             altitudeAgl = altitudeAgl ?: this.altitudeAgl,
             hdop = hdop ?: this.hdop,
             mode = mode ?: this.mode,
-            satellites = satellites ?: this.satellites
+            satellites = satellites ?: this.satellites,
+            heading = heading ?: this.heading
         )
     }
 
@@ -176,4 +184,17 @@ data class FlightState(
             7 -> "AUTH_DENIED"
             else -> "UNKNOWN($lastCommandResult)"
         }
+
+    /** Compass degrees -> 16-point cardinal letter ("N", "NNE", ... "NNW"). */
+    val headingCardinal: String?
+        get() = heading?.let { deg ->
+            CARDINALS[((deg + 11.25f) / 22.5f).toInt().mod(CARDINALS.size)]
+        }
+
+    private companion object {
+        val CARDINALS = arrayOf(
+            "N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE",
+            "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"
+        )
+    }
 }

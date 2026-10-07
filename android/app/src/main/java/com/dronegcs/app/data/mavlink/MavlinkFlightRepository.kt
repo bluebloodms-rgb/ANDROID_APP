@@ -35,6 +35,11 @@ class MavlinkFlightRepository(
         // MAV_TYPE values that identify a drone: FIXED_WING=1, QUADROTOR=2,
         // COAXIAL=3, HELICOPTER=4, HEXAROTOR=13, OCTOROTOR=14, TRICOPTOR=15.
         val VEHICLE_MAV_TYPES = setOf(1, 2, 3, 4, 13, 14, 15)
+
+        // GLOBAL_POSITION_INT.hdg may only write the heading while AHRS2 has
+        // been silent for this long, so two live sources never fight over the
+        // same chip. AHRS2 streams continuously; this is a dead-source fallback.
+        const val HEADING_FALLBACK_STALE_MS = 2_000L
     }
 
     @Volatile private var vehicleSysId: Int? = null
@@ -282,8 +287,8 @@ class MavlinkFlightRepository(
             0 -> processHeartbeat(message)        // HEARTBEAT
             1 -> processSysStatus(message)        // SYS_STATUS (ArduPilot battery voltage)
             24 -> processGps(message)             // GPS_RAW_INT
-            33 -> processGlobalPosition(message)  // GLOBAL_POSITION_INT (lat, lon)
-            178 -> processAhrs2(message)          // AHRS2 (EKF altitude -> ALT chip)
+            33 -> processGlobalPosition(message)  // GLOBAL_POSITION_INT (lat, lon, hdg fallback)
+            178 -> processAhrs2(message)          // AHRS2 (EKF altitude -> ALT chip, yaw -> HDG)
             147 -> processBattery(message)        // BATTERY_STATUS
             173 -> processRangefinder(message)    // RANGEFINDER (ArduPilot dialect)
             else -> Timber.v("Unhandled MAVLink message: ${message.msgId}")
@@ -414,13 +419,27 @@ class MavlinkFlightRepository(
         // GLOBAL_POSITION_INT wire layout:
         // time_boot_ms(4) lat(4) lon(4) alt(4) relative_alt(4) vx(2) vy(2) vz(2) hdg(2)
         // ALTITUDE no longer comes from here — the ALT chip is AHRS2-driven.
-        // Kept for lat/lon (future use).
+        // Kept for lat/lon (future use) and hdg (heading FALLBACK, see below).
         if (message.payload.size >= 12) {
             val lat = java.nio.ByteBuffer.wrap(message.payload, 4, 4)
                 .order(java.nio.ByteOrder.LITTLE_ENDIAN).int / 1e7
             val lon = java.nio.ByteBuffer.wrap(message.payload, 8, 4)
                 .order(java.nio.ByteOrder.LITTLE_ENDIAN).int / 1e7
             if (BuildConfig.DEBUG) Timber.d("GLOBAL_POSITION_INT: lat=%.7f lon=%.7f", lat, lon)
+        }
+
+        // Heading fallback: hdg (centidegrees, 0xFFFF = unknown). Only used when
+        // the primary source (AHRS2.yaw) has been silent for
+        // HEADING_FALLBACK_STALE_MS — otherwise both live sources would take
+        // turns overwriting the same chip.
+        val headingDeg = MavlinkProtocol.decodeGlobalPositionHdgDeg(message.payload) ?: return
+        val now = System.currentTimeMillis()
+        _flightState.update { current ->
+            if (now - current.lastAhrs2HeadingMs > HEADING_FALLBACK_STALE_MS) {
+                current.updateTelemetry(heading = headingDeg)
+            } else {
+                current
+            }
         }
     }
 
@@ -431,14 +450,31 @@ class MavlinkFlightRepository(
         // used directly, exactly like the Windows app:
         //   self.altitude_AHRS2 = msg.altitude  (meters, no conversion)
         // ALT chip = AHRS2; AGL chip = RANGEFINDER (see processRangefinder).
-        if (message.payload.size >= 16) {
-            val altitude = java.nio.ByteBuffer.wrap(message.payload, 12, 4)
+        // yaw is the PRIMARY compass-heading source (see processGlobalPosition
+        // for the fallback).
+        val altitude = if (message.payload.size >= 16) {
+            java.nio.ByteBuffer.wrap(message.payload, 12, 4)
                 .order(java.nio.ByteOrder.LITTLE_ENDIAN).float
-            if (BuildConfig.DEBUG) Timber.d("AHRS2: altitude=%.2fm", altitude)
-            if (altitude >= -100f && altitude < 10000f) { // sanity check
-                _flightState.update { current ->
-                    current.updateTelemetry(altitude = altitude)
-                }
+        } else {
+            Float.NaN
+        }
+        val headingDeg = MavlinkProtocol.decodeAhrs2YawDeg(message.payload)
+        if (BuildConfig.DEBUG) Timber.d("AHRS2: altitude=%.2fm heading=%s", altitude, headingDeg)
+
+        // Altitude and heading are independent: a bad altitude must not drop a
+        // good heading, and vice versa.
+        val altitudeOk = altitude.isFinite() && altitude >= -100f && altitude < 10000f
+        if (!altitudeOk && headingDeg == null) return
+
+        _flightState.update { current ->
+            val next = current.updateTelemetry(
+                altitude = if (altitudeOk) altitude else null,
+                heading = headingDeg
+            )
+            if (headingDeg != null) {
+                next.copy(lastAhrs2HeadingMs = System.currentTimeMillis())
+            } else {
+                next
             }
         }
     }
