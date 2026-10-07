@@ -12,6 +12,8 @@ object MavlinkProtocol {
 
     // MAVLink v2 constants
     const val MAVLINK_STX = 0xFD
+    const val MSG_ID_HEARTBEAT = 0
+    const val MSG_ID_REQUEST_DATA_STREAM = 66
     const val MSG_ID_STATUSTEXT = 253
     const val MSG_ID_COMMAND_LONG = 76
     const val MSG_ID_COMMAND_ACK = 77
@@ -20,6 +22,15 @@ object MavlinkProtocol {
     private const val FRAME_CRC_LEN = 2
     private const val MAV_SEVERITY_INFO = 6
     private const val MAX_STATUSTEXT_LENGTH = 50
+
+    // HEARTBEAT payload constants for a GCS source (type=MAV_TYPE_GCS,
+    // autopilot=MAV_AUTOPILOT_INVALID, system_status=MAV_STATE_ACTIVE).
+    private const val MAV_TYPE_GCS = 6
+    private const val MAV_AUTOPILOT_INVALID = 8
+    private const val MAV_STATE_ACTIVE = 4
+
+    /** REQUEST_DATA_STREAM: ask for every message stream. */
+    const val MAV_DATA_STREAM_ALL = 0
 
     // MAVLink Command IDs
     const val MAV_CMD_COMPONENT_ARM_DISARM = 400
@@ -51,49 +62,81 @@ object MavlinkProtocol {
         payload[0] = severity.toByte()
         textBytes.copyInto(payload, 1, 0, textBytes.size.coerceAtMost(MAX_STATUSTEXT_LENGTH))
 
-        val seq = nextSequence()
-        // GCS identity — must NOT collide with the vehicle's sysId (ArduPilot is
-        // sysId=1 and silently drops frames claiming its own sysId).
-        // dronekit/MAVLink GCS defaults: source_system=255, source_component=190.
-        val sysId = GCS_SYSTEM_ID
-        val compId = GCS_COMPONENT_ID
-
-        // MAVLink v2 frame:
-        // STX(1) len(1) incompat(1) compat(1) seq(1) sysid(1) compid(1) msgid(3)
-        // payload(len) checksum(2)
-        val msgLen = payload.size
-        val frame = ByteArray(FRAME_HEADER_LEN + msgLen + FRAME_CRC_LEN)
-        var idx = 0
-
-        frame[idx++] = MAVLINK_STX.toByte()
-        frame[idx++] = (msgLen and 0xFF).toByte()          // single-byte length!
-        frame[idx++] = 0                                    // incompat flags (no signing)
-        frame[idx++] = 0                                    // compat flags
-        frame[idx++] = seq.toByte()
-        frame[idx++] = sysId.toByte()
-        frame[idx++] = compId.toByte()
-
-        // Message ID (24-bit, little endian)
-        frame[idx++] = (MSG_ID_STATUSTEXT and 0xFF).toByte()
-        frame[idx++] = ((MSG_ID_STATUSTEXT shr 8) and 0xFF).toByte()
-        frame[idx++] = ((MSG_ID_STATUSTEXT shr 16) and 0xFF).toByte()
-
-        // Payload
-        payload.copyInto(frame, idx)
-        idx += payload.size
-
-        // CRC-16/X.25 over len..payload + CRC_EXTRA (standard MAVLink CRC)
-        val crc = calculateCrc(frame, 1, idx, MSG_ID_STATUSTEXT)
-        frame[idx++] = (crc and 0xFF).toByte()
-        frame[idx++] = ((crc shr 8) and 0xFF).toByte()
+        // GCS identity (255/190) — must NOT collide with the vehicle's sysId
+        // (ArduPilot is sysId=1 and silently drops frames claiming its own).
+        val frame = buildFrame(MSG_ID_STATUSTEXT, payload)
 
         Timber.d("Encoded STATUSTEXT: $truncatedText (${frame.size} bytes)")
         return frame
     }
 
     /**
+     * Encode a GCS HEARTBEAT (msgId 0, 9-byte payload) as a MAVLink v2 frame.
+     *
+     * Mission Planner and dronekit both send this at 1 Hz the moment they
+     * connect; the original Python app got it for free from dronekit and the
+     * Kotlin port lost it. Without host TX the FC/SPP bridge never starts
+     * streaming on a fresh pairing ("first-connect telemetry gate"), so the
+     * repository enqueues this while the link is up.
+     *
+     * Payload: custom_mode(u32)=0, type=MAV_TYPE_GCS, autopilot=INVALID,
+     * base_mode=0, system_status=ACTIVE, mavlink_version=3.
+     */
+    fun encodeHeartbeat(): ByteArray {
+        val payload = ByteArray(9)
+        // custom_mode u32 LE = 0 (already zero)
+        payload[4] = MAV_TYPE_GCS.toByte()
+        payload[5] = MAV_AUTOPILOT_INVALID.toByte()
+        payload[6] = 0                   // base_mode
+        payload[7] = MAV_STATE_ACTIVE.toByte()
+        payload[8] = 3                   // mavlink_version
+        val frame = buildFrame(MSG_ID_HEARTBEAT, payload)
+        Timber.d("Encoded GCS HEARTBEAT (${frame.size} bytes)")
+        return frame
+    }
+
+    /**
+     * Encode REQUEST_DATA_STREAM (msgId 66, 6-byte payload) as a MAVLink v2 frame.
+     *
+     * Broadcast (target 0/0 by default) — the same request Mission Planner
+     * sends on connect. [rateHz] is the requested rate for [streamId]
+     * ([MAV_DATA_STREAM_ALL] = every message); [startStop] 1 = start.
+     *
+     * Wire order is NOT the XML field order: mavgen stable-sorts fields by
+     * descending size, so req_message_rate (uint16) lands FIRST — pymavlink
+     * native_format "<HBBBB". Reference frame asserted byte-for-byte against
+     * pymavlink 2.4.43 in MavlinkProtocolTest.
+     */
+    fun encodeRequestDataStream(
+        targetSystem: Int = 0,
+        targetComponent: Int = 0,
+        streamId: Int = MAV_DATA_STREAM_ALL,
+        rateHz: Int = 4,
+        startStop: Int = 1
+    ): ByteArray {
+        val payload = byteArrayOf(
+            (rateHz and 0xFF).toByte(),          // req_message_rate (u16 LE)
+            ((rateHz shr 8) and 0xFF).toByte(),
+            targetSystem.toByte(),
+            targetComponent.toByte(),
+            streamId.toByte(),
+            startStop.toByte()
+        )
+        val frame = buildFrame(MSG_ID_REQUEST_DATA_STREAM, payload)
+        Timber.d("Encoded REQUEST_DATA_STREAM stream=$streamId rate=${rateHz}Hz start=$startStop (${frame.size} bytes)")
+        return frame
+    }
+
+    /**
      * Encode a COMMAND_LONG message as MAVLink v2 frame
      * Standard MAVLink command for ARM/DISARM, TAKEOFF, RTL, etc.
+     *
+     * DEAD CODE — never called (HANDOFF §7: COMMAND_LONG would genuinely arm
+     * and fly the vehicle; the send path is STATUSTEXT-only). Known landmine:
+     * the payload below uses the XML field order, but mavgen's size-sorted
+     * wire order is `param1-7, command, target_system, target_component,
+     * confirmation` (`<fffffffHBBB`) — if this is ever enabled, fix the
+     * payload order first or the FC will misdecode every field.
      */
     fun encodeCommandLong(
         command: Int,
@@ -127,32 +170,7 @@ object MavlinkProtocol {
         floatToBytes(param6).copyInto(payload, idx); idx += 4
         floatToBytes(param7).copyInto(payload, idx); idx += 4
 
-        val seq = nextSequence()
-        val sysId = GCS_SYSTEM_ID
-        val compId = GCS_COMPONENT_ID
-
-        val msgLen = payload.size
-        val frame = ByteArray(FRAME_HEADER_LEN + msgLen + FRAME_CRC_LEN)
-        idx = 0
-
-        frame[idx++] = MAVLINK_STX.toByte()
-        frame[idx++] = (msgLen and 0xFF).toByte()
-        frame[idx++] = 0
-        frame[idx++] = 0
-        frame[idx++] = seq.toByte()
-        frame[idx++] = sysId.toByte()
-        frame[idx++] = compId.toByte()
-
-        frame[idx++] = (MSG_ID_COMMAND_LONG and 0xFF).toByte()
-        frame[idx++] = ((MSG_ID_COMMAND_LONG shr 8) and 0xFF).toByte()
-        frame[idx++] = ((MSG_ID_COMMAND_LONG shr 16) and 0xFF).toByte()
-
-        payload.copyInto(frame, idx)
-        idx += payload.size
-
-        val crc = calculateCrc(frame, 1, idx, MSG_ID_COMMAND_LONG)
-        frame[idx++] = (crc and 0xFF).toByte()
-        frame[idx++] = ((crc shr 8) and 0xFF).toByte()
+        val frame = buildFrame(MSG_ID_COMMAND_LONG, payload)
 
         Timber.d("Encoded COMMAND_LONG: cmd=$command params=[$param1,$param2,$param3,$param4,$param5,$param6,$param7] (${frame.size} bytes)")
         return frame
@@ -319,10 +337,53 @@ object MavlinkProtocol {
 
     // --- Private helpers ---
 
+    /**
+     * Assemble a MAVLink v2 frame around [payload] with the GCS identity
+     * (sysId 255 / compId 190, no signing) and the X.25 CRC + CRC_EXTRA:
+     * STX len incompat compat seq sysid compid msgid(3) payload crc(2).
+     * Every encoder (STATUSTEXT, HEARTBEAT, REQUEST_DATA_STREAM,
+     * COMMAND_LONG) goes through here so the header path cannot drift.
+     */
+    private fun buildFrame(msgId: Int, payload: ByteArray): ByteArray {
+        val seq = nextSequence()
+        val msgLen = payload.size
+        val frame = ByteArray(FRAME_HEADER_LEN + msgLen + FRAME_CRC_LEN)
+        var idx = 0
+
+        frame[idx++] = MAVLINK_STX.toByte()
+        frame[idx++] = (msgLen and 0xFF).toByte() // single-byte length (v2)
+        frame[idx++] = 0                           // incompat flags (no signing)
+        frame[idx++] = 0                           // compat flags
+        frame[idx++] = seq.toByte()
+        frame[idx++] = GCS_SYSTEM_ID.toByte()
+        frame[idx++] = GCS_COMPONENT_ID.toByte()
+
+        frame[idx++] = (msgId and 0xFF).toByte()
+        frame[idx++] = ((msgId shr 8) and 0xFF).toByte()
+        frame[idx++] = ((msgId shr 16) and 0xFF).toByte()
+
+        payload.copyInto(frame, idx)
+        idx += payload.size
+
+        val crc = calculateCrc(frame, 1, idx, msgId)
+        frame[idx++] = (crc and 0xFF).toByte()
+        frame[idx++] = ((crc shr 8) and 0xFF).toByte()
+        return frame
+    }
+
     private var sequenceCounter = 0
     private fun nextSequence(): Int {
         sequenceCounter = (sequenceCounter + 1) % 256
         return sequenceCounter
+    }
+
+    /**
+     * Test seam: force the NEXT frame's sequence number so encoded frames can
+     * be compared byte-for-byte against externally generated reference frames
+     * (pymavlink). Never called from app code.
+     */
+    internal fun setNextSequenceForTest(seq: Int) {
+        sequenceCounter = ((seq % 256) - 1 + 256) % 256
     }
 
     private fun truncateUtf8(text: String, maxBytes: Int): String {

@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import timber.log.Timber
@@ -62,6 +63,7 @@ class MavlinkFlightRepository(
     // Jobs
     private var parseJob: Job? = null
     private var heartbeatWatchdogJob: Job? = null
+    private var gcsHeartbeatJob: Job? = null
 
     init {
         startParsing()
@@ -82,6 +84,10 @@ class MavlinkFlightRepository(
                     // the FC (its sysId/compId may change between sessions).
                     vehicleSysId = null
                     vehicleCompId = null
+                    // Stop the host TX loop; frames queued while the socket is
+                    // down would be dropped by the write worker anyway.
+                    gcsHeartbeatJob?.cancel()
+                    gcsHeartbeatJob = null
                     // Forget the previous session's heartbeat timestamp. A stale
                     // lastHeartbeat carried across a reconnect made the watchdog
                     // declare "Heartbeat timeout" within a second of a fresh
@@ -92,7 +98,37 @@ class MavlinkFlightRepository(
                     }
                 } else {
                     _flightState.update { it.copy(connectionState = state, initialized = true) }
+                    startGcsLinkHandshake()
                 }
+            }
+        }
+    }
+
+    /**
+     * First-connect telemetry gate: the app used to connect as a SILENT GCS and
+     * transmitted nothing, so a fresh (never-primed) radio/FC pairing produced
+     * a green DISCONNECT chip with all telemetry `--` until Mission Planner was
+     * opened once on the same link (its GCS HEARTBEAT + REQUEST_DATA_STREAM
+     * unstick the SPP bridge). Dronekit sent both automatically in the Python
+     * app — this restores them in Kotlin.
+     *
+     * On connect: broadcast REQUEST_DATA_STREAM (3 tries over ~1.4 s, bridges
+     * often drop the very first frame), then keep a 1 Hz GCS HEARTBEAT going
+     * until the link leaves Connected. Neither frame can arm or move the
+     * vehicle (HANDOFF §7: no COMMAND_LONG here).
+     */
+    private fun startGcsLinkHandshake() {
+        gcsHeartbeatJob?.cancel()
+        gcsHeartbeatJob = scope.launch {
+            repeat(3) { attempt ->
+                val ok = link.sendRaw(MavlinkProtocol.encodeRequestDataStream())
+                Timber.d("Sent REQUEST_DATA_STREAM (attempt ${attempt + 1}/3) ok=$ok")
+                if (attempt < 2) delay(700)
+            }
+            while (isActive) {
+                val ok = link.sendRaw(MavlinkProtocol.encodeHeartbeat())
+                if (!ok) Timber.w("GCS HEARTBEAT enqueue failed (link channel full)")
+                delay(1_000)
             }
         }
     }

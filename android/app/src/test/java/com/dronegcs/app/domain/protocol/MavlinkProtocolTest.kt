@@ -1,5 +1,6 @@
 package com.dronegcs.app.domain.protocol
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -153,5 +154,127 @@ class MavlinkProtocolTest {
         }
         // increments wrap modulo 256: sequence #257 equals sequence #1
         assertEquals(sequences[0], sequences[256])
+    }
+
+    // --- GCS link handshake frames (first-connect telemetry gate) ---
+
+    @Test
+    fun `encodeHeartbeat produces valid GCS HEARTBEAT structure`() {
+        MavlinkProtocol.setNextSequenceForTest(0)
+        val frame = MavlinkProtocol.encodeHeartbeat()
+
+        assertEquals(MavlinkProtocol.MAVLINK_STX.toByte(), frame[0])
+        // payload length: 9 bytes
+        assertEquals(9, frame[1].toInt() and 0xFF)
+        // incompat/compat flags zero (unsigned, no signing)
+        assertEquals(0, frame[2].toInt())
+        assertEquals(0, frame[3].toInt())
+        // forced sequence number
+        assertEquals(0, frame[4].toInt() and 0xFF)
+        // GCS identity 255/190
+        assertEquals(255, frame[5].toInt() and 0xFF)
+        assertEquals(190, frame[6].toInt() and 0xFF)
+        // msgId 0 (24-bit LE)
+        assertEquals(0, frame[7].toInt() and 0xFF)
+        assertEquals(0, frame[8].toInt() and 0xFF)
+        assertEquals(0, frame[9].toInt() and 0xFF)
+        // payload: custom_mode=0 (u32), type=GCS(6), autopilot=INVALID(8),
+        // base_mode=0, system_status=ACTIVE(4), mavlink_version=3
+        assertArrayEquals(
+            byteArrayOf(0, 0, 0, 0, 6, 8, 0, 4, 3),
+            frame.copyOfRange(10, 19)
+        )
+        assertEquals(21, frame.size)
+
+        // CRC validates: the frame parses back through our own decoder
+        val message = MavlinkProtocol.parseMavlinkMessage(frame)
+        assertNotNull(message)
+        assertEquals(MavlinkProtocol.MSG_ID_HEARTBEAT, message!!.msgId)
+        assertArrayEquals(byteArrayOf(0, 0, 0, 0, 6, 8, 0, 4, 3), message.payload)
+    }
+
+    @Test
+    fun `encodeHeartbeat matches pymavlink reference frame byte-for-byte`() {
+        // Generated with pymavlink 2.4.43 (ardupilotmega dialect, v2 wire
+        // protocol): MAVLink_heartbeat_message(type=6, autopilot=8,
+        // base_mode=0, custom_mode=0, system_status=4, mavlink_version=3),
+        // srcSystem=255, srcComponent=190, seq=0.
+        val reference = byteArrayOf(
+            0xFD.toByte(), 0x09, 0x00, 0x00, 0x00, 0xFF.toByte(), 0xBE.toByte(),
+            0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x06, 0x08, 0x00, 0x04, 0x03,
+            0x3D, 0x48
+        )
+
+        MavlinkProtocol.setNextSequenceForTest(0)
+        assertArrayEquals(reference, MavlinkProtocol.encodeHeartbeat())
+    }
+
+    @Test
+    fun `encodeRequestDataStream produces valid frame with uint16-first wire order`() {
+        MavlinkProtocol.setNextSequenceForTest(0)
+        val frame = MavlinkProtocol.encodeRequestDataStream()
+
+        assertEquals(MavlinkProtocol.MAVLINK_STX.toByte(), frame[0])
+        // 6-byte payload (req_message_rate is uint16, NOT uint8)
+        assertEquals(6, frame[1].toInt() and 0xFF)
+        assertEquals(255, frame[5].toInt() and 0xFF)
+        assertEquals(190, frame[6].toInt() and 0xFF)
+        // msgId 66
+        val msgId = (frame[7].toInt() and 0xFF) or
+            ((frame[8].toInt() and 0xFF) shl 8) or
+            ((frame[9].toInt() and 0xFF) shl 16)
+        assertEquals(MavlinkProtocol.MSG_ID_REQUEST_DATA_STREAM, msgId)
+
+        // mavgen size-sorted wire order: rate(u16 LE), target_system,
+        // target_component, req_stream_id, start_stop
+        assertArrayEquals(
+            byteArrayOf(4, 0, 0, 0, 0, 1),
+            frame.copyOfRange(10, 16)
+        )
+        assertEquals(18, frame.size)
+
+        val message = MavlinkProtocol.parseMavlinkMessage(frame)
+        assertNotNull(message)
+        assertEquals(MavlinkProtocol.MSG_ID_REQUEST_DATA_STREAM, message!!.msgId)
+        assertArrayEquals(byteArrayOf(4, 0, 0, 0, 0, 1), message.payload)
+    }
+
+    @Test
+    fun `encodeRequestDataStream matches pymavlink reference frame byte-for-byte`() {
+        // pymavlink 2.4.43: MAVLink_request_data_stream_message(
+        // target_system=1, target_component=2, req_stream_id=3,
+        // req_message_rate=0x1234, start_stop=1), seq=0. Confirms both the
+        // "<HBBBB" field order and the X.25 CRC + CRC_EXTRA(148).
+        val reference = byteArrayOf(
+            0xFD.toByte(), 0x06, 0x00, 0x00, 0x00, 0xFF.toByte(), 0xBE.toByte(),
+            0x42, 0x00, 0x00,
+            0x34, 0x12, 0x01, 0x02, 0x03, 0x01,
+            0x7C, 0x87.toByte()
+        )
+
+        MavlinkProtocol.setNextSequenceForTest(0)
+        assertArrayEquals(
+            reference,
+            MavlinkProtocol.encodeRequestDataStream(
+                targetSystem = 1,
+                targetComponent = 2,
+                streamId = 3,
+                rateHz = 0x1234,
+                startStop = 1
+            )
+        )
+    }
+
+    @Test
+    fun `encodeRequestDataStream custom rate stays within u16`() {
+        val frame = MavlinkProtocol.encodeRequestDataStream(rateHz = 300)
+
+        // 300 Hz = 0x012C little endian
+        assertArrayEquals(
+            byteArrayOf(0x2C, 0x01, 0, 0, 0, 1),
+            frame.copyOfRange(10, 16)
+        )
+        assertNotNull(MavlinkProtocol.parseMavlinkMessage(frame))
     }
 }
