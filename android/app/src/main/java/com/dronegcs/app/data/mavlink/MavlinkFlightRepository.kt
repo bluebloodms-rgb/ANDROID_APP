@@ -82,8 +82,17 @@ class MavlinkFlightRepository(
                     // the FC (its sysId/compId may change between sessions).
                     vehicleSysId = null
                     vehicleCompId = null
+                    // Forget the previous session's heartbeat timestamp. A stale
+                    // lastHeartbeat carried across a reconnect made the watchdog
+                    // declare "Heartbeat timeout" within a second of a fresh
+                    // connection (the FC had not sent its first heartbeat yet),
+                    // leaving the chip red while the link was actually alive.
+                    _flightState.update {
+                        it.copy(connectionState = state, initialized = true, lastHeartbeat = 0L)
+                    }
+                } else {
+                    _flightState.update { it.copy(connectionState = state, initialized = true) }
                 }
-                _flightState.update { it.copy(connectionState = state, initialized = true) }
             }
         }
     }
@@ -483,22 +492,36 @@ class MavlinkFlightRepository(
         heartbeatWatchdogJob = scope.launch {
             while (true) {
                 delay(1000)
+                val linkState = link.currentState()
                 _flightState.update { current ->
                     // Only devices that HAVE streamed a heartbeat before can be
                     // declared dead by silence (e.g. the custom STATUSTEXT FC).
                     // Devices like SIYI that never send heartbeats must stay
                     // "Connected" as long as the Bluetooth socket is alive -
                     // socket loss is reported by the service itself.
-                    if (current.connectionState.isConnected() &&
-                        current.lastHeartbeat > 0 &&
-                        current.isHeartbeatTimeout()
-                    ) {
-                        Timber.w("Heartbeat timeout - marking disconnected")
-                        vehicleSysId = null
-                        vehicleCompId = null
-                        current.copy(connectionState = com.dronegcs.app.domain.model.ConnectionState.Disconnected("Heartbeat timeout"))
-                    } else {
-                        current
+                    val vehicleSilent = current.lastHeartbeat > 0 && current.isHeartbeatTimeout()
+                    when {
+                        linkState.isConnected() && vehicleSilent -> {
+                            if (current.connectionState.isConnected()) {
+                                Timber.w("Heartbeat timeout - marking disconnected")
+                                vehicleSysId = null
+                                vehicleCompId = null
+                            }
+                            current.copy(
+                                connectionState = com.dronegcs.app.domain.model.ConnectionState.Disconnected("Heartbeat timeout")
+                            )
+                        }
+                        // Link alive again (or it never actually dropped): trust the
+                        // link. Heals a stale Disconnected left by an earlier
+                        // timeout — otherwise the chip stays red forever, because
+                        // the link StateFlow does not re-emit a value it never
+                        // changed and telemetry keeps parsing regardless.
+                        linkState.isConnected() && !current.connectionState.isConnected() ->
+                            current.copy(connectionState = linkState)
+                        // Link dropped: mirror it even if a timeout raced it.
+                        !linkState.isConnected() && current.connectionState.isConnected() ->
+                            current.copy(connectionState = linkState)
+                        else -> current
                     }
                 }
             }
