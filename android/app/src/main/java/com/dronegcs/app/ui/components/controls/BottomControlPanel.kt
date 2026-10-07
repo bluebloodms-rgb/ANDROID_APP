@@ -343,7 +343,7 @@ private fun TargetDropdown(
             Icon(
                 painter = painterResource(current.iconRes),
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurface,
+                tint = current.color,
                 modifier = Modifier.size(16.dp)
             )
             Spacer(Modifier.width(4.dp))
@@ -367,6 +367,7 @@ private fun TargetDropdown(
                         Icon(
                             painter = painterResource(choice.iconRes),
                             contentDescription = choice.label,
+                            tint = choice.color,
                             modifier = Modifier.size(20.dp)
                         )
                     },

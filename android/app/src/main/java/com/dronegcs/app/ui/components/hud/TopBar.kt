@@ -63,7 +63,6 @@ fun TopBar(
     modifier: Modifier = Modifier,
     flightState: FlightState,
     selection: SelectionState,
-    modeDisplay: String = "---",
     videoSource: VideoSource = VideoSource.None,
     rtspPlaying: Boolean = false,
     rtspBuffering: Boolean = false,
@@ -123,26 +122,6 @@ fun TopBar(
                         )
                     )
                 }
-            }
-
-            // Manual/Auto chip — moved here from the bottom dock. Label comes
-            // EXCLUSIVELY from the drone's periodic Md: echo ("---" until the
-            // first status message arrives; never changed locally).
-            Surface(
-                shape = ChamferShape(6.dp.scaled()),
-                border = BorderStroke(1.dp, AvionicsAmber),
-                color = Color.Transparent
-            ) {
-                Text(
-                    text = modeDisplay,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = if (narrow) 9.sp else 11.sp,
-                    color = AvionicsAmber,
-                    modifier = Modifier.padding(
-                        horizontal = if (narrow) 6.dp else 10.dp,
-                        vertical = if (narrow) 3.dp else 4.dp
-                    )
-                )
             }
 
             TelemetryWidget(

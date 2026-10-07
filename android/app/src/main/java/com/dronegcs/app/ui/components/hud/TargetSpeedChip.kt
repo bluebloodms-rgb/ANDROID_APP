@@ -59,7 +59,7 @@ fun TargetSpeedChip(
                 painter = painterResource(id = choice.iconRes),
                 // Named so uiautomator can find the chip by target.
                 contentDescription = choice.label,
-                tint = ElectricBlue,
+                tint = choice.color,
                 modifier = Modifier.size(if (compact) 15.dp else 19.dp)
             )
             Text(

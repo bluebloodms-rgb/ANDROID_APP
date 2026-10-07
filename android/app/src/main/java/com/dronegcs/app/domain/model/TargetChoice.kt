@@ -3,28 +3,32 @@ package com.dronegcs.app.domain.model
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
 import com.dronegcs.app.R
+import com.dronegcs.app.ui.theme.AlertRed
+import com.dronegcs.app.ui.theme.ElectricBlue
 
 /**
- * A selectable AI target class: its STATUSTEXT class number, its display label and
- * the icon shown in the UI.
+ * A selectable AI target class: its STATUSTEXT class number, its display label,
+ * the icon shown in the UI and that icon's colour.
  *
- * Shared by the control-panel dropdown AND the top-bar indicator so the icon, the
- * class number that goes on the wire and the label can never drift apart.
+ * Shared by the control-panel dropdown AND the top-bar indicator so the icon,
+ * the class number that goes on the wire and the label can never drift apart.
  */
 data class TargetChoice(
     val cls: Int,
     val label: String,
     val iconRes: Int,
-    val target: Command.SetClass.TargetClass
+    val target: Command.SetClass.TargetClass,
+    val color: Color
 )
 
 /** Class numbers match the Windows app: Balloon = 0, Person = 1, Car = 2, Drone = 3. */
 val TARGET_CHOICES = listOf(
-    TargetChoice(1, "Person", R.drawable.ic_person, Command.SetClass.TargetClass.PERSON),
-    TargetChoice(2, "Car", R.drawable.ic_car, Command.SetClass.TargetClass.CAR),
-    TargetChoice(0, "Balloon", R.drawable.ic_balloon, Command.SetClass.TargetClass.BALLOON),
-    TargetChoice(3, "Drone", R.drawable.ic_drone, Command.SetClass.TargetClass.DRONE)
+    TargetChoice(1, "Person", R.drawable.ic_person, Command.SetClass.TargetClass.PERSON, ElectricBlue),
+    TargetChoice(2, "Car", R.drawable.ic_car, Command.SetClass.TargetClass.CAR, ElectricBlue),
+    TargetChoice(0, "Balloon", R.drawable.ic_balloon, Command.SetClass.TargetClass.BALLOON, AlertRed),
+    TargetChoice(3, "Drone", R.drawable.ic_drone, Command.SetClass.TargetClass.DRONE, ElectricBlue)
 )
 
 /** Speed presets in m/s offered by the dropdown. */

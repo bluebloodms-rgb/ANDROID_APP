@@ -1,8 +1,11 @@
 package com.dronegcs.app.ui.components.controls
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -52,16 +55,17 @@ import com.dronegcs.app.ui.theme.scaled
 /**
  * Mobile-first slim bottom dock (replaces the always-visible Windows-style panel).
  *
- * [expand] | START | CANCEL | SWITCH
+ * [expand] | START | CANCEL | MODE
  *
  * The full PID / speed / target panel slides up above this dock (slider-style),
  * toggled by [onExpandClick]; [expanded] flips the chevron.
  *
- * The mode DISPLAY chip (MANUAL/AUTO from the drone's Md: echo) also lives in
- * the TOP BAR; [modeDisplay] feeds the SWITCH button here, whose COLOUR reports
- * the current mode while the label stays the static toggle word. SWITCH sends
- * the mode-change command; the displayed mode updates only from the drone's
- * echo (never locally).
+ * [modeDisplay] renders as a SEGMENTED state inside the SWITCH button: both
+ * "MANUAL" and "AUTO" are always shown side by side, the drone-echoed one gets
+ * the border + bold text + its status colour (green / amber) and the other is
+ * faded ("---" until the first Md: echo leaves both faded, no border). The
+ * active segment NEVER changes locally — only the drone's periodic Md: echo
+ * moves it. Tapping the button sends the opposite mode.
  */
 @Composable
 fun ControlDock(
@@ -105,10 +109,17 @@ fun ControlDock(
             DockButton(
                 // Fully drone-driven: RUNNING only while the drone reports Op:2.
                 // "SENDING…" is a brief hint between tap and the drone's echo.
-                text = when {
-                    !startEnabled -> "RUNNING"
-                    startSending -> "SENDING…"
-                    else -> "START"
+                label = {
+                    Text(
+                        text = when {
+                            !startEnabled -> "RUNNING"
+                            startSending -> "SENDING…"
+                            else -> "START"
+                        },
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        maxLines = 1
+                    )
                 },
                 container = PhosphorGreenDim,
                 enabled = isConnected && startEnabled,
@@ -116,28 +127,44 @@ fun ControlDock(
                 modifier = Modifier.weight(1f)
             )
             DockButton(
-                text = "CANCEL",
+                label = {
+                    Text(
+                        text = "CANCEL",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        maxLines = 1
+                    )
+                },
                 container = AlertRed,
                 enabled = isConnected,
                 onClick = onCancelClick,
                 modifier = Modifier.weight(1f)
             )
-            // SWITCHER: sends the mode-change command (MAN<->AUTO). The label is
-            // the static toggle word; the COLOUR reports the drone-echoed mode
-            // (green = MANUAL, amber = AUTO, white = no echo yet), mirroring the
-            // MODE chip in the TOP BAR. It flips only when the drone's periodic
-            // Md: echo confirms the change — never locally.
-            val modeTint = when (modeDisplay) {
-                "MANUAL" -> PhosphorGreen
-                "AUTO" -> AvionicsAmber
-                else -> Color.White
-            }
+            // MODE SWITCHER: sends the mode-change command (MAN<->AUTO). The
+            // button shows BOTH states side by side; the drone-echoed one gets
+            // the border + bold text + status colour (green = MANUAL, amber =
+            // AUTO) and the other is faded — so the ACTIVE state is what the
+            // eye reads. "---" (no echo yet) leaves both faded with no border.
+            // The active segment flips only when the drone's periodic Md: echo
+            // confirms the change — never locally.
             DockButton(
-                text = "MAN↔AUTO",
-                container = Color.Transparent,
+                label = {
+                    ModeSegment(
+                        name = "MANUAL",
+                        active = modeDisplay == "MANUAL",
+                        activeTint = PhosphorGreen,
+                        modifier = Modifier.weight(1f)
+                    )
+                    ModeSegment(
+                        name = "AUTO",
+                        active = modeDisplay == "AUTO",
+                        activeTint = AvionicsAmber,
+                        modifier = Modifier.weight(1f)
+                    )
+                },
+                container = PanelTranslucent,
                 enabled = isConnected,
-                border = BorderStroke(1.dp.scaled(), modeTint),
-                textColor = modeTint,
+                border = BorderStroke(1.dp.scaled(), Color.White.copy(alpha = 0.5f)),
                 onClick = onSwitchModeClick,
                 modifier = Modifier.weight(1f)
             )
@@ -147,7 +174,7 @@ fun ControlDock(
 
 @Composable
 private fun DockButton(
-    text: String,
+    label: @Composable RowScope.() -> Unit,
     container: Color,
     enabled: Boolean,
     onClick: () -> Unit,
@@ -211,7 +238,54 @@ private fun DockButton(
             disabledContentColor = textColor.copy(alpha = 0.4f)
         )
     ) {
-        Text(text = text, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
+        label()
         if (!enabled) Spacer(Modifier.size(0.dp))
+    }
+}
+
+/**
+ * One half of the segmented mode display: "MANUAL" / "AUTO".
+ *
+ * The ACTIVE state (the one the drone's Md: echo confirms) gets a tight
+ * chamfered border around its text, bold weight and its status colour; the
+ * other state fades to 35% white. With no echo at all ("---") neither is
+ * active, so both simply sit faded and unbordered.
+ */
+@Composable
+private fun RowScope.ModeSegment(
+    name: String,
+    active: Boolean,
+    activeTint: Color,
+    modifier: Modifier = Modifier
+) {
+    // Outer box: shares the button width evenly and centres the tight chip.
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.Center
+    ) {
+        // Inner box: the border hugs the text, not the half-width slot.
+        Box(
+            modifier = Modifier
+                .then(
+                    if (active) {
+                        Modifier.border(
+                            2.dp.scaled(),
+                            activeTint,
+                            ChamferShape(4.dp.scaled())
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
+                .padding(horizontal = 6.dp.scaled(), vertical = 2.dp.scaled())
+        ) {
+            Text(
+                text = name,
+                color = if (active) activeTint else Color.White.copy(alpha = 0.35f),
+                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                fontSize = 12.sp,
+                maxLines = 1
+            )
+        }
     }
 }

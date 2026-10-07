@@ -314,15 +314,14 @@ fun MainScreen(
         }
 
         // MANUAL/AUTO: ONLY the drone's Md: echo ("---" until the first server
-        // status message arrives — never a local default). One val shared by the
-        // TopBar chip and the ControlDock mode button so they cannot disagree.
+        // status message arrives — never a local default). Displayed as the
+        // segmented state inside the ControlDock mode button.
         val modeDisplay = if (flightState.lastStatusMessageMs > 0L) flightState.modeName else "---"
 
         TopBar(
             modifier = Modifier.align(Alignment.TopCenter),
             flightState = flightState,
             selection = selection,
-            modeDisplay = modeDisplay,
             videoSource = videoSource,
             rtspPlaying = rtspPlaying,
             rtspBuffering = rtspBuffering,
@@ -451,9 +450,9 @@ fun MainScreen(
                 onCancelClick = {
                     connectionViewModel.sendCancel()
                 },
-                // SWITCHER: sends the opposite of the drone-echoed mode. The MODE
-                // chip never changes locally — it flips only when the drone's
-                // periodic Md: echo confirms the new mode.
+                // SWITCHER: sends the opposite of the drone-echoed mode. The
+                // active segment never changes locally — it flips only when the
+                // drone's periodic Md: echo confirms the new mode.
                 onSwitchModeClick = {
                     connectionViewModel.sendMode(
                         if (flightState.md == 2) Command.SetMode.Mode.MANUAL
