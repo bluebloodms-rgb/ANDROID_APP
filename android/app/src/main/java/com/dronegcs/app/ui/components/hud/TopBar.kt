@@ -1,6 +1,12 @@
 package com.dronegcs.app.ui.components.hud
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -14,17 +20,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BluetoothConnected
+import androidx.compose.material.icons.filled.BluetoothDisabled
+import androidx.compose.material.icons.filled.BluetoothSearching
 import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -44,7 +53,8 @@ import com.dronegcs.app.ui.theme.BackgroundDark
 import com.dronegcs.app.ui.theme.scaled
 
 /**
- * Compact top telemetry bar: connection status, telemetry chips and connect button.
+ * Compact top telemetry bar: telemetry chips plus the single Bluetooth
+ * status/connect control (icon doubles as the connect/disconnect button).
  * Handles status-bar insets so it never draws under system UI on any Android version.
  */
 @Composable
@@ -66,9 +76,11 @@ fun TopBar(
         color = BackgroundDark.copy(alpha = 0.85f)
     ) {
         // Small screens (Android 9 test phone, ~360 dp wide in landscape):
-        // the badge + 4 chips + CONNECT + videocam do not fit, forcing a swipe.
-        // HDOP was dropped in favor of the AGL (rangefinder) chip; compact
-        // spacing on narrow widths keeps everything fitting without scrolling.
+        // the old badge + 4 chips + CONNECT + videocam did not fit, forcing a
+        // swipe. HDOP was dropped in favor of the AGL (rangefinder) chip, and
+        // the badge + CONNECT text collapsed into one status chip (Bluetooth
+        // icon with the action word under it, see below); compact spacing on
+        // narrow widths keeps everything fitting without scrolling.
         BoxWithConstraints {
             // Compact below 560dp: covers small phones in landscape (e.g. a
             // 720p device at ~550-780dp) where the full-size row overflows.
@@ -88,13 +100,6 @@ fun TopBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(if (narrow) 3.dp else 6.dp)
         ) {
-            ConnectionStatusBadge(
-                isConnected = isConnected,
-                isConnecting = isConnecting,
-                deviceName = (connection as? ConnectionState.Connected)?.deviceName?.takeLast(10),
-                compact = narrow
-            )
-
             // Flight mode chip (Guided / AltHold / ... from HEARTBEAT custom_mode)
             // Always visible; shrinks on narrow screens instead of being removed.
             flightState.fcModeName?.let { mode ->
@@ -180,21 +185,69 @@ fun TopBar(
 
             Spacer(modifier = Modifier.width(4.dp))
 
-            TextButton(
-                onClick = if (isConnected) onDisconnectClick else onConnectClick,
-                colors = ButtonDefaults.textButtonColors(
-                    contentColor = if (isConnected) AlertRed else PhosphorGreen
-                )
+            // Bluetooth status + connect control, in the slot where the old
+            // CONNECT text button lived (the left-hand status badge was removed
+            // to make room). Deliberately drawn as a BORDERED CHIP — status icon
+            // with the action word underneath — so it reads as a button, while
+            // the colour still reports state: red = no link, amber = connecting,
+            // green = linked. Tap behaviour is unchanged: open the connect
+            // dialog when not connected, disconnect when connected.
+            val btShape = ChamferShape(6.dp.scaled())
+            val btColor = when {
+                isConnected -> PhosphorGreen
+                isConnecting -> AvionicsAmber
+                else -> AlertRed
+            }
+            Surface(
+                modifier = Modifier
+                    .clip(btShape)
+                    .clickable(onClick = if (isConnected) onDisconnectClick else onConnectClick),
+                shape = btShape,
+                color = PanelTranslucent,
+                border = BorderStroke(1.dp.scaled(), btColor)
             ) {
-                Text(
-                    text = when {
-                        isConnected -> "DISCONNECT"
-                        isConnecting -> "CONNECTING…"
-                        else -> "CONNECT"
-                    },
-                    fontWeight = FontWeight.Bold,
-                    fontSize = if (narrow) 10.sp else 12.sp
-                )
+                val spinDeg = if (isConnecting) {
+                    rememberInfiniteTransition(label = "btSpin").animateFloat(
+                        initialValue = 0f,
+                        targetValue = 360f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(durationMillis = 1200, easing = LinearEasing)
+                        ),
+                        label = "btSpinDeg"
+                    ).value
+                } else {
+                    0f
+                }
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(
+                        horizontal = if (narrow) 6.dp.scaled() else 8.dp.scaled(),
+                        vertical = if (narrow) 2.dp.scaled() else 3.dp.scaled()
+                    )
+                ) {
+                    Icon(
+                        imageVector = when {
+                            isConnected -> Icons.Default.BluetoothConnected
+                            isConnecting -> Icons.Default.BluetoothSearching
+                            else -> Icons.Default.BluetoothDisabled
+                        },
+                        contentDescription = null, // the action word below is the label
+                        tint = btColor,
+                        modifier = Modifier
+                            .size(if (narrow) 16.dp.scaled() else 18.dp.scaled())
+                            .rotate(spinDeg)
+                    )
+                    Text(
+                        text = when {
+                            isConnected -> "DISCONNECT"
+                            isConnecting -> "CONNECTING…"
+                            else -> "CONNECT"
+                        },
+                        color = btColor,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = if (narrow) 8.sp else 9.sp
+                    )
+                }
             }
 
             IconButton(onClick = onRtspClick, modifier = Modifier.size(36.dp)) {
