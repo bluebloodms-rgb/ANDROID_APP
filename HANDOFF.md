@@ -49,7 +49,7 @@ JDK from GitHub Adoptium. `/tmp` is wiped on sandbox reset — `~/.gradle`, the 
 cd /home/mohammad/Desktop/ai-priject-folder/ANDROID_APP/android
 export JAVA_HOME=/home/mohammad/jdk17
 
-./gradlew :app:testDebugUnitTest        # 44 tests
+./gradlew :app:testDebugUnitTest        # 49 tests
 ./gradlew :app:assembleDebug            # → app/build/outputs/apk/debug/app-debug.apk   (~23.8 MB)
 ./gradlew :app:assembleRelease          # debug-signed, minify OFF                       (~16.8 MB)
 ./gradlew :app:compileDebugKotlin --offline -q   # fast syntax check; exit 0 = OK
@@ -58,9 +58,9 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb shell am start -n com.dronegcs.app/.MainActivity
 ```
 
-**Unit tests: 44 total, all green** (`MavlinkProtocolTest` 13, `CommandTest` 12,
+**Unit tests: 49 total, all green** (`MavlinkProtocolTest` 18, `CommandTest` 12,
 `HeadingDecodeTest` 10, `FlightStateTest` 5, `VideoCoordinateMapperTest` 3, `RealFrameTest` 1).
-Older docs say "26/26" and "29" — both stale. Coverage is **protocol-only**: nothing covers
+Older docs said "44", "26/26", "29" — all stale. Coverage is **protocol-only**: nothing covers
 `BluetoothSppService`, `MavlinkFlightRepository`, any ViewModel, or Compose UI
 (`src/androidTest/` is empty). The heading field decoders in `MavlinkProtocol` ARE covered.
 
@@ -109,7 +109,16 @@ Compose nodes surface as `text=` (chips, button labels) and/or `content-desc=` (
 controls); a tappable parent often shows up as a **separate empty-text
 `clickable="true"` node**, so dump the XML and read `bounds` rather than assuming. Last
 known tap coords in the final layout: START `(587,957)`, CANCEL `(1345,957)`, mode button
-`(1976,974)`, TopBar Bluetooth status/connect chip `(1315,148)`, RTSP chip `(1449,148)`.
+`(1976,974)`. The TopBar **Bluetooth status/connect chip and RTSP chip sit in an inline Row
+after the target chip**, so their x moves with state: measured 2026-10-07 with a target
+selected, BT chip center `(1561,148)` (label `DISCONNECT`/`CONNECT`) and RTSP chip
+`(1714,148)`; without the target chip they shift left (~`(1315,148)` / `(1449,148)` in older
+captures). **Dump the XML before tapping either chip.**
+
+Connect flow from cold: tap the BT chip → sheet titled `Bluetooth Devices` → scroll the
+list → tap the device row. **Two SIYI units are in range:** `SIYI-5902216128`
+`41:42:E4:6E:8A:33` is ours; `SIYI-5902210770` `41:42:83:D2:50:E0` is a neighbour — do not
+tap the wrong one.
 
 ---
 
@@ -175,8 +184,14 @@ Class map: `BALLOON=0, PERSON=1, CAR=2, DRONE=3`.
 `Op:1,St:1,Md:1,Cls:0,Spd:19.0,Zoom:1.0,Pitch:0.0,Can:0`
 
 **COMMAND_LONG is deliberately NOT sent.** `encodeCommandLong()` still exists in
-`MavlinkProtocol.kt:98-159` but the send path does not use it — MAV_CMD 400/22 would genuinely
-arm and fly the vehicle. Leave it dead unless the user explicitly asks.
+`MavlinkProtocol.kt:141` but the send path does not use it — MAV_CMD 400/22 would genuinely
+arm and fly the vehicle. Leave it dead unless the user explicitly asks. It also carries the
+**XML-order payload landmine** (see field-order bullet below) — fix that before ever enabling it.
+
+**On connect the app also transmits two link frames** (since 2026-10-07, see §9):
+`REQUEST_DATA_STREAM` (msgId 66, broadcast 0/0, ALL streams @ 4 Hz, sent 3× over ~1.4 s) then
+`HEARTBEAT` (msgId 0, GCS type 6 / autopilot 8 / ACTIVE) at 1 Hz while the link is Connected.
+Neither is a command and neither can move the vehicle.
 
 Known quirks:
 - `SetSpeed` emits a **Unicode arrow** `→` (U+2192, 3 UTF-8 bytes) on the wire. This is
@@ -188,7 +203,12 @@ Known quirks:
 - 64-byte BT chunks **split MAVLink frames** -> `MavlinkFlightRepository` keeps a persistent
   cross-chunk buffer with 1-byte resync and a 4096-byte overflow flush.
 - `crc_extra` is accumulated as **ONE byte** (`MavlinkProtocol.calculateCrc`).
-- MAVLink v2 field order is **size-sorted**, not XML order.
+- MAVLink v2 field order is **size-sorted**, not XML order (mavgen stable-sorts base fields
+  by descending type size; `ordered_fieldnames` ≠ `fieldnames`). Worked example:
+  `REQUEST_DATA_STREAM` packs `req_message_rate(u16) first → "<HBBBB"` (6-byte payload), not
+  the XML `u8,u8,u8,u16,u8` order. `encodeRequestDataStream()` follows the wire order and is
+  asserted **byte-for-byte against pymavlink 2.4.43** in `MavlinkProtocolTest`; the dead
+  `encodeCommandLong()` still uses XML order (would be misdecoded if ever enabled).
 
 ---
 
@@ -223,20 +243,61 @@ comes from `FlightState.headingCardinal`, and the TopBar chip rounds with
 
 ---
 
-## 9. The TX-path bug (root cause — do not regress)
+## 9. TX-path root causes (do not regress)
+
+### 9a. The dead write worker (fixed 2026-09-01)
 
 `BluetoothSppService.connect()` used to call `startReadLoop()` but **never
 `startWriteWorker()`**. Every send was queued into `link.outgoing` and `trySend` reported
 success, so the app logged "Sent STATUSTEXT" — but no coroutine ever consumed the channel and
 **no bytes were written to the socket**. RX worked; TX was silently dead. No amount of MAVLink
-identity work could have fixed it. Fixed at `BluetoothSppService.kt:144-145`; **keep both
-`startReadLoop()` and `startWriteWorker()` in `connect()`**.
+identity work could have fixed it.
+
+**Current invariant (since 2026-10-07): exactly ONE write worker exists.** It is started in
+`BluetoothSppService.onCreate()` (`:76`) and must **outlive disconnects**:
+
+- Do **NOT** re-add `startWriteWorker()` in `connect()` — a second worker on the same channel
+  duplicated every TX frame and only one of them was ever cancelled. `connect()` starts only
+  `startReadLoop()` (`:144`), once per connection.
+- Do **NOT** cancel `writeJob` in `disconnectInternal()` (`:237`) — with a single worker that
+  kills TX for the rest of the process lifetime. The worker loop self-parks across
+  disconnects (`if (!isConnected) continue`) and resumes on the next connection.
 
 Proven end-to-end on the FC wire (2026-09-01): phone sent `START:TRUE` and
 `STATUSTEXT sev=6 src sys255/comp190: START:TRUE` appeared on a USB capture of the FC. That
 capture is also how we know the SiYI BT bridge is a **raw byte pipe** in both directions —
 frames pass through unmodified with original seq/sys/comp preserved. ArduPilot re-broadcasts GCS
 STATUSTEXT between links preserving source sys/comp, which is why phone frames show up on USB.
+
+### 9b. The first-connect telemetry gate (fixed 2026-10-07)
+
+**Symptom:** on a *fresh* (never-primed) radio/FC pairing the app connects — green
+`DISCONNECT` chip — but every telemetry chip stays `--`. Opening Mission Planner once on the
+same link fixes that hardware permanently.
+
+**Root cause:** the app was a **silent GCS**. `connect()` transmitted nothing, and no
+`HEARTBEAT`/`REQUEST_DATA_STREAM` encoder existed anywhere in the Kotlin port — the Python
+original got both for free from dronekit (`core/flight_interface.py`). The FC/SPP bridge only
+starts streaming once the host talks first; Mission Planner was masking the bug.
+
+**Fix:** `MavlinkFlightRepository.observeLinkConnectionState()` (`:79`) launches
+`startGcsLinkHandshake()` (`:120`) on every `Connected`: 3× `REQUEST_DATA_STREAM`
+(~1.4 s apart), then `HEARTBEAT` every 1 s. The job is cancelled whenever the link leaves
+Connected (`gcsHeartbeatJob`). Encoders: `MavlinkProtocol.encodeHeartbeat()` (`:85`),
+`encodeRequestDataStream()` (`:110`) — both via the shared `buildFrame()` (`:347`), RDS in
+size-sorted wire order (§7).
+
+**Bench-verified 2026-10-07:** on connect the FC answers the FIRST RDS with a 64-byte chunk
+within milliseconds and streams continuously (`AHRS2`, `GPS_RAW_INT`, `SYS_STATUS`,
+`HEARTBEAT: custom_mode=2`); TX stops instantly on disconnect and re-arms on reconnect; the
+single surviving write worker passes the whole cycle; no FATALs; 49/49 tests green including
+**pymavlink byte-exact reference frames** (HB + RDS, seq forced via the internal
+`setNextSequenceForTest()` seam).
+
+**Still pending — needs the owner and a power-cycle:** the true first-connect test on an
+**un-primed** link: power-cycle the radio/drone, open the app FIRST (no Mission Planner),
+chips must fill; repeat disconnect/reconnect; then confirm MP still works alone. Fallback if
+it fails: capture MP's first seconds on the link and diff its TX.
 
 ---
 
@@ -263,7 +324,9 @@ first confirming the responder exists on the vehicle.
 
 1. **Live-hardware test day** (user has the controller; nothing else can be closed without it).
    Verify: telemetry chips fill; START/CANCEL ACK; speed/target dropdowns send; zoom/pitch/Pos
-   over the real link. `Pos:` tap + reticle needs **visual** confirmation — the canvas exposes no
+   over the real link. **First-connect gate (§9b): ideally do this BEFORE Mission Planner ever
+   touches the link** — power-cycle the radio/drone, open the app first, chips must fill with
+   no other GCS involved; then disconnect/reconnect twice in-app. `Pos:` tap + reticle needs **visual** confirmation — the canvas exposes no
    accessibility node. Also verify the **HDG chip** leaves `--` and tracks 0..360° + cardinal as
    the vehicle yaws (it is decoded from `AHRS2.yaw`, which is unobserved beyond a single capture),
    and the **dock mode button's segmented MANUAL|AUTO state** moving its 2dp border + bold text
