@@ -66,7 +66,7 @@ fun TargetSpeedChip(
                 text = "%.0f".format(selection.speed),
                 color = ElectricBlue,
                 fontWeight = FontWeight.Bold,
-                fontSize = if (compact) 10.sp else 13.sp,
+                fontSize = if (compact) 8.sp else 11.sp,
                 maxLines = 1
             )
         }
