@@ -105,9 +105,11 @@ adb logcat -c && adb logcat -v time | grep -E 'FATAL|AndroidRuntime'
 adb shell run-as com.dronegcs.app cat files/datastore/settings.preferences_pb | strings
 ```
 
-Compose nodes surface as `text=` (not `content-desc=`) — always set text/contentDescription on
-tappable controls. Last known tap coords in the final layout: START `(587,957)`,
-CANCEL `(1345,957)`.
+Compose nodes surface as `text=` (chips, button labels) and/or `content-desc=` (icon-only
+controls); a tappable parent often shows up as a **separate empty-text
+`clickable="true"` node**, so dump the XML and read `bounds` rather than assuming. Last
+known tap coords in the final layout: START `(587,957)`, CANCEL `(1345,957)`, TopBar
+Bluetooth status/connect chip `(1316,148)`, RTSP icon `(1451,148)`.
 
 ---
 
@@ -115,8 +117,8 @@ CANCEL `(1345,957)`.
 
 ```
 ui/screens/MainScreen.kt        (619 L)  permissions, control-panel visibility, RTSP + BT dialogs
-ui/components/hud/TopBar.kt              connection badge, mode chip, BAT/SAT/ALT/AGL/HDG chips,
-                                         target+speed chip, buttons (row must FIT — no scroll)
+ui/components/hud/TopBar.kt              mode chip, BAT/SAT/ALT/AGL/HDG chips, target+speed chip,
+                                         BT status/connect chip, RTSP button (row must FIT — no scroll)
 ui/components/hud/TargetSpeedChip.kt     selected AI target icon stacked over the speed value
 domain/model/TargetChoice.kt             shared TARGET_CHOICES/SPEED_PRESETS + SelectionState
 ui/components/controls/ControlDock.kt    slim bottom dock: chevron | START | CANCEL | MODE
@@ -318,6 +320,12 @@ Lower-risk cleanups, any time:
 - **Front/back camera switch** — removed by user request. Video source is back camera or RTSP.
 - **PID-on-START** — the panel's old START was the only way to send typed PID values; per user
   request the dock START now sends bare `START:TRUE`. PID fields remain display/input-only.
+- **TopBar left status badge (`ConnectionStatusBadge`)** — removed by user request. Connection
+  state now lives in the right-hand **status/connect chip**: Bluetooth icon with the action word
+  (`CONNECT` / `CONNECTING…` / `DISCONNECT`) underneath, in a state-coloured chamfered border so
+  it reads as a button. That chip **is** the connect button (tap = connect dialog / disconnect).
+  Consequence: the device name (SiYI …) is no longer shown in the TopBar — it still appears in
+  the connect dialog and the connecting overlay.
 - Phone-camera front/back and `DirectionalPad.kt` are gone.
 
 ---
