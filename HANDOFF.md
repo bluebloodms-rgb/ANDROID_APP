@@ -109,7 +109,7 @@ Compose nodes surface as `text=` (chips, button labels) and/or `content-desc=` (
 controls); a tappable parent often shows up as a **separate empty-text
 `clickable="true"` node**, so dump the XML and read `bounds` rather than assuming. Last
 known tap coords in the final layout: START `(587,957)`, CANCEL `(1345,957)`, TopBar
-Bluetooth status/connect chip `(1316,148)`, RTSP icon `(1451,148)`.
+Bluetooth status/connect chip `(1315,148)`, RTSP chip `(1449,148)`.
 
 ---
 
@@ -118,10 +118,13 @@ Bluetooth status/connect chip `(1316,148)`, RTSP icon `(1451,148)`.
 ```
 ui/screens/MainScreen.kt        (619 L)  permissions, control-panel visibility, RTSP + BT dialogs
 ui/components/hud/TopBar.kt              mode chip, BAT/SAT/ALT/AGL/HDG chips, target+speed chip,
-                                         BT status/connect chip, RTSP button (row must FIT — no scroll)
+                                         BT status chip + RTSP chip (icon over action word, both
+                                         state-coloured) — row must FIT, no scroll
 ui/components/hud/TargetSpeedChip.kt     selected AI target icon stacked over the speed value
 domain/model/TargetChoice.kt             shared TARGET_CHOICES/SPEED_PRESETS + SelectionState
 ui/components/controls/ControlDock.kt    slim bottom dock: chevron | START | CANCEL | MODE
+                                         (label stays "MAN↔AUTO"; colour = echoed mode:
+                                         green MANUAL / amber AUTO / white no-echo-yet)
 ui/components/controls/BottomControlPanel.kt  slide-up panel: PID rows, Speed/Target dropdowns
                                          Speed/Target dropdowns
 ui/components/video/VideoSurface.kt      CameraX preview OR Media3 PlayerView (RTSP)
@@ -250,7 +253,9 @@ first confirming the responder exists on the vehicle.
    Verify: telemetry chips fill; START/CANCEL ACK; speed/target dropdowns send; zoom/pitch/Pos
    over the real link. `Pos:` tap + reticle needs **visual** confirmation — the canvas exposes no
    accessibility node. Also verify the **HDG chip** leaves `--` and tracks 0..360° + cardinal as
-   the vehicle yaws (it is decoded from `AHRS2.yaw`, which is unobserved beyond a single capture).
+   the vehicle yaws (it is decoded from `AHRS2.yaw`, which is unobserved beyond a single capture),
+   and the **dock mode button colour** flipping green (MANUAL) / amber (AUTO) with the `Md:`
+   echo — it sits neutral white until the first echo arrives.
 2. **Confirm the `Op:` responder** — same drone and same firmware build as when the Windows app
    worked? Custom FC firmware or Lua script reinstalled? Check the SiYI unit firmware.
 3. **RTSP H.264 decode** — the Media3 pipeline, restore and persistence all work offline and
@@ -258,6 +263,9 @@ first confirming the responder exists on the vehicle.
    against the real SIYI stream. **This is the one open item that also gates two unverified tuning
    changes** (see §11a): `bufferForPlaybackMs = 0` (no 1 s black before the first frame — watch for
    a momentary glitch on the opening frames) and the restored live-drift catch-up at 1.1x.
+   Also verify the TopBar **RTSP chip turns green while the stream plays** (amber = starting /
+   buffering with a spinning icon, red = error — the red state IS bench-verified: an unreachable
+   saved URL raises the failure snackbar and reddens the chip).
 4. **`Push` the branch** — `origin/android-gcs-bootstrap-77e8a` exists and is in sync; pushing
    needs credentials.
 5. Optional / user-driven: send PID values with START (currently display-only); landscape tuning;
