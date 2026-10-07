@@ -49,7 +49,7 @@ JDK from GitHub Adoptium. `/tmp` is wiped on sandbox reset — `~/.gradle`, the 
 cd /home/mohammad/Desktop/ai-priject-folder/ANDROID_APP/android
 export JAVA_HOME=/home/mohammad/jdk17
 
-./gradlew :app:testDebugUnitTest        # 29 tests
+./gradlew :app:testDebugUnitTest        # 44 tests
 ./gradlew :app:assembleDebug            # → app/build/outputs/apk/debug/app-debug.apk   (~23.8 MB)
 ./gradlew :app:assembleRelease          # debug-signed, minify OFF                       (~16.8 MB)
 ./gradlew :app:compileDebugKotlin --offline -q   # fast syntax check; exit 0 = OK
@@ -58,10 +58,11 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb shell am start -n com.dronegcs.app/.MainActivity
 ```
 
-**Unit tests: 29 total, all green** (`MavlinkProtocolTest` 13, `CommandTest` 12,
-`VideoCoordinateMapperTest` 3, `RealFrameTest` 1). Older docs say "26/26" — that number is
-stale. Coverage is **protocol-only**: nothing covers `BluetoothSppService`,
-`MavlinkFlightRepository`, any ViewModel, or Compose UI (`src/androidTest/` is empty).
+**Unit tests: 44 total, all green** (`MavlinkProtocolTest` 13, `CommandTest` 12,
+`HeadingDecodeTest` 10, `FlightStateTest` 5, `VideoCoordinateMapperTest` 3, `RealFrameTest` 1).
+Older docs say "26/26" and "29" — both stale. Coverage is **protocol-only**: nothing covers
+`BluetoothSppService`, `MavlinkFlightRepository`, any ViewModel, or Compose UI
+(`src/androidTest/` is empty). The heading field decoders in `MavlinkProtocol` ARE covered.
 
 **Release build:** minification and resource shrinking are **disabled on purpose** (`c9f5c66`).
 R8 full-mode was stripping reflection-reached code (Hilt's generated Dagger graph, DataStore,
@@ -114,7 +115,7 @@ CANCEL `(1345,957)`.
 
 ```
 ui/screens/MainScreen.kt        (619 L)  permissions, control-panel visibility, RTSP + BT dialogs
-ui/components/hud/TopBar.kt              connection badge, mode chip, BAT/SAT/ALT/AGL chips,
+ui/components/hud/TopBar.kt              connection badge, mode chip, BAT/SAT/ALT/AGL/HDG chips,
                                          target+speed chip, buttons (row must FIT — no scroll)
 ui/components/hud/TargetSpeedChip.kt     selected AI target icon stacked over the speed value
 domain/model/TargetChoice.kt             shared TARGET_CHOICES/SPEED_PRESETS + SelectionState
@@ -192,9 +193,16 @@ Known quirks:
 | **AGL** | `RANGEFINDER` (173) | `distance + 0.05` |
 | Mode / armed | `HEARTBEAT` (0) | `custom_mode` u32 LE @0; `base_mode` u8 @6, armed = bit 7 |
 | Lat/lon | `GLOBAL_POSITION_INT` (33) | lat/lon only — **not** altitude |
+| **HDG** (compass heading) | `AHRS2` (178) | `yaw` f32 @8 rad → deg 0..360 (0 = north) — **primary** |
+| HDG fallback | `GLOBAL_POSITION_INT` (33) | `hdg` u16 @26 centideg, `0xFFFF` = unknown; **only** writes when AHRS2 has been silent > `HEADING_FALLBACK_STALE_MS` (2 s) so two live sources can't fight over the chip |
 
 Heartbeat watchdog: 5 s timeout, and only fires if a heartbeat was ever seen.
 `FlightState.fcModeName` maps ArduPilot Copter custom_mode 0..26 to names.
+
+Heading decoders are unit-tested pure functions in `MavlinkProtocol`
+(`decodeAhrs2YawDeg`, `decodeGlobalPositionHdgDeg`); the 16-point cardinal letter
+comes from `FlightState.headingCardinal`, and the TopBar chip rounds with
+`Math.round(h) % 360` so 359.6° shows `0° N`.
 
 ---
 
@@ -239,7 +247,8 @@ first confirming the responder exists on the vehicle.
 1. **Live-hardware test day** (user has the controller; nothing else can be closed without it).
    Verify: telemetry chips fill; START/CANCEL ACK; speed/target dropdowns send; zoom/pitch/Pos
    over the real link. `Pos:` tap + reticle needs **visual** confirmation — the canvas exposes no
-   accessibility node.
+   accessibility node. Also verify the **HDG chip** leaves `--` and tracks 0..360° + cardinal as
+   the vehicle yaws (it is decoded from `AHRS2.yaw`, which is unobserved beyond a single capture).
 2. **Confirm the `Op:` responder** — same drone and same firmware build as when the Windows app
    worked? Custom FC firmware or Lua script reinstalled? Check the SiYI unit firmware.
 3. **RTSP H.264 decode** — the Media3 pipeline, restore and persistence all work offline and
