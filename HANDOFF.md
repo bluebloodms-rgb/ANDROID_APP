@@ -467,7 +467,9 @@ Lower-risk cleanups, any time:
 
 ## 15. Git state
 
-- Branch `android-gcs-bootstrap-77e8a`, in sync with `origin`. Remote:
+- Branch `android-gcs-bootstrap-77e8a`, **30 commits ahead of `origin`** as of 2026-10-07
+  (re-measure with `git log --oneline origin/android-gcs-bootstrap-77e8a..HEAD` — this count
+  goes stale). Remote:
   `https://github.com/bluebloodms-rgb/ANDROID_APP.git` (pushing needs credentials).
 - `just_slider_pitch` is fully merged (35 commits behind, 0 ahead).
 - The parent directory tracks `ANDROID_APP` as a gitlink with **no `.gitmodules`** and has no
