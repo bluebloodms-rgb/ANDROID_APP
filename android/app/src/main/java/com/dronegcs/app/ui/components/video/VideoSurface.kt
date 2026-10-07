@@ -32,6 +32,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.dronegcs.app.ui.theme.scaled
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -162,20 +163,20 @@ fun ErrorOverlay(
         contentAlignment = Alignment.Center
     ) {
         Surface(
-            modifier = Modifier.size(220.dp),
-            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.size(220.dp.scaled()),
+            shape = RoundedCornerShape(16.dp.scaled()),
             color = Color(0xCC000000)
         ) {
             Column(
-                modifier = Modifier.padding(24.dp),
+                modifier = Modifier.padding(24.dp.scaled()),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp.scaled())
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.size(48.dp)
+                    modifier = Modifier.size(48.dp.scaled())
                 )
                 Text(
                     text = message,
@@ -195,18 +196,18 @@ fun BufferingOverlay() {
         contentAlignment = Alignment.Center
     ) {
         Surface(
-            modifier = Modifier.size(120.dp),
-            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.size(120.dp.scaled()),
+            shape = RoundedCornerShape(16.dp.scaled()),
             color = Color(0xCC000000)
         ) {
             Column(
-                modifier = Modifier.padding(24.dp),
+                modifier = Modifier.padding(24.dp.scaled()),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp.scaled())
             ) {
                 androidx.compose.material3.CircularProgressIndicator(
                     color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.size(32.dp.scaled())
                 )
                 Text(
                     text = "Buffering...",
@@ -225,20 +226,20 @@ fun EmptyOverlay() {
         contentAlignment = Alignment.Center
     ) {
         Surface(
-            modifier = Modifier.size(200.dp),
-            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.size(200.dp.scaled()),
+            shape = RoundedCornerShape(16.dp.scaled()),
             color = Color(0xCC000000)
         ) {
             Column(
-                modifier = Modifier.padding(24.dp),
+                modifier = Modifier.padding(24.dp.scaled()),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp.scaled())
             ) {
                 Icon(
                     painter = painterResource(id = R.drawable.ic_drone),
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(48.dp)
+                    modifier = Modifier.size(48.dp.scaled())
                 )
                 Text(
                     text = "No video source",

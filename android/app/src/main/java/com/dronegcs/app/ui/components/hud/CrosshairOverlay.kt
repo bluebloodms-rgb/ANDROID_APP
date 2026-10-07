@@ -9,7 +9,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import com.dronegcs.app.ui.theme.scaled
 
 /**
  * Crosshair overlay for the video feed
@@ -21,6 +23,13 @@ fun CrosshairOverlay(
     color: androidx.compose.ui.graphics.Color = androidx.compose.ui.graphics.Color(0xFF00FF00),
     strokeWidth: Float = 2f
 ) {
+    // .scaled() is @Composable and the Canvas body is DrawScope (not composable),
+    // so scale + convert here, in the composable scope, and use plain Floats inside.
+    val density = LocalDensity.current
+    val crosshairSize = with(density) { 40.dp.scaled().toPx() }
+    val circleRadius = with(density) { 20.dp.scaled().toPx() }
+    val gap = with(density) { 10.dp.scaled().toPx() }
+
     Box(
         modifier = modifier,
         contentAlignment = Alignment.Center
@@ -28,9 +37,6 @@ fun CrosshairOverlay(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val centerX = size.width / 2
             val centerY = size.height / 2
-            val crosshairSize = 40.dp.toPx()
-            val circleRadius = 20.dp.toPx()
-            val gap = 10.dp.toPx()
 
             // Horizontal line (left)
             drawLine(

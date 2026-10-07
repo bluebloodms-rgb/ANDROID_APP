@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.dronegcs.app.ui.theme.scaled
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.platform.LocalDensity
 import com.dronegcs.app.ui.theme.PanelHairline
@@ -58,14 +59,14 @@ fun HudPanel(
 ) {
     Box(
         modifier = modifier
-            .clip(ChamferShape(10.dp))
+            .clip(ChamferShape(10.dp.scaled()))
             .background(
                 Brush.verticalGradient(
                     0f to PanelTranslucent,
                     1f to PanelTranslucent.copy(alpha = 0.85f)
                 )
             )
-            .border(1.dp, PanelHairline, ChamferShape(10.dp))
+            .border(1.dp.scaled(), PanelHairline, ChamferShape(10.dp.scaled()))
     ) {
         content()
     }
@@ -73,6 +74,9 @@ fun HudPanel(
 
 /**
  * Corner tick brackets (the L-shaped HUD marks). Drawn around [size].
+ *
+ * Unused (dead helper). Deliberately NOT annotated @Composable, so it cannot
+ * call Dp.scaled(); callers wanting scaled values must pass them in.
  */
 fun Modifier.hudCornerTicks(
     tickLen: Dp,

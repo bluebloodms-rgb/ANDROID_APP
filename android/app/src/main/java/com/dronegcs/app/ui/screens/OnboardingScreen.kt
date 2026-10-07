@@ -34,6 +34,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dronegcs.app.ui.theme.scaled
 import com.dronegcs.app.R
 import com.dronegcs.app.viewmodel.SettingsViewModel
 
@@ -83,19 +84,19 @@ fun OnboardingScreen(
     ) {
         Column(
             modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(24.dp),
+            verticalArrangement = Arrangement.spacedBy(24.dp.scaled()),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             // Page indicator
             androidx.compose.foundation.layout.Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp.scaled())
             ) {
                 pages.forEachIndexed { index, _ ->
                     Box(
                         modifier = Modifier
-                            .size(if (index == currentPage) 24.dp else 8.dp, 8.dp)
+                            .size(if (index == currentPage) 24.dp.scaled() else 8.dp.scaled(), 8.dp.scaled())
                             .background(if (index == currentPage) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)
-                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(4.dp))
+                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(4.dp.scaled()))
                             .animateContentSize()
                     )
                 }
@@ -127,12 +128,12 @@ fun OnboardingScreen(
                                     painter = painterResource(id = page.iconRes),
                                     contentDescription = null,
                                     tint = page.color,
-                                    modifier = Modifier.size(60.dp)
+                                    modifier = Modifier.size(60.dp.scaled())
                                 )
                             }
                         }
 
-                        androidx.compose.foundation.layout.Spacer(modifier = Modifier.height(32.dp))
+                        androidx.compose.foundation.layout.Spacer(modifier = Modifier.height(32.dp.scaled()))
 
                         // Title
                         Text(
@@ -140,10 +141,10 @@ fun OnboardingScreen(
                             style = MaterialTheme.typography.headlineMedium,
                             color = MaterialTheme.colorScheme.onBackground,
                             textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(horizontal = 32.dp)
+                            modifier = Modifier.padding(horizontal = 32.dp.scaled())
                         )
 
-                        androidx.compose.foundation.layout.Spacer(modifier = Modifier.height(16.dp))
+                        androidx.compose.foundation.layout.Spacer(modifier = Modifier.height(16.dp.scaled()))
 
                         // Description
                         Text(
@@ -151,7 +152,7 @@ fun OnboardingScreen(
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(horizontal = 32.dp)
+                            modifier = Modifier.padding(horizontal = 32.dp.scaled())
                         )
                     }
                 }
@@ -159,7 +160,7 @@ fun OnboardingScreen(
 
             // Navigation buttons
             androidx.compose.foundation.layout.Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp.scaled()),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 if (currentPage > 0) {

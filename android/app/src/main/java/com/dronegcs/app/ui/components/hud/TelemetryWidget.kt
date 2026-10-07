@@ -29,6 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dronegcs.app.ui.theme.scaled
 import com.dronegcs.app.ui.theme.AvionicsAmber
 import com.dronegcs.app.ui.theme.AlertRed
 import com.dronegcs.app.ui.theme.ElectricBlue
@@ -51,21 +52,21 @@ fun TelemetryWidget(
 ) {
     Surface(
         modifier = modifier
-            .padding(horizontal = if (compact) 1.dp else 4.dp, vertical = 4.dp),
-        shape = ChamferShape(if (compact) 5.dp else 8.dp),
+            .padding(horizontal = if (compact) 1.dp.scaled() else 4.dp.scaled(), vertical = 4.dp.scaled()),
+        shape = ChamferShape(if (compact) 5.dp.scaled() else 8.dp.scaled()),
         color = PanelTranslucent,
-        border = BorderStroke(1.dp, PanelHairline)
+        border = BorderStroke(1.dp.scaled(), PanelHairline)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = if (compact) 4.dp else 8.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 6.dp),
+            modifier = Modifier.padding(horizontal = if (compact) 4.dp.scaled() else 8.dp.scaled(), vertical = 4.dp.scaled()),
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 3.dp.scaled() else 6.dp.scaled()),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
                 painter = painterResource(id = iconRes),
                 contentDescription = null,
                 tint = color,
-                modifier = Modifier.size(if (compact) 14.dp else 20.dp)
+                modifier = Modifier.size(if (compact) 14.dp.scaled() else 20.dp.scaled())
             )
             Column {
                 Text(
@@ -76,7 +77,7 @@ fun TelemetryWidget(
                 )
                 Row(
                     verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    horizontalArrangement = Arrangement.spacedBy(2.dp.scaled())
                 ) {
                     Text(
                         text = value,
@@ -130,23 +131,23 @@ fun ConnectionStatusBadge(
 
     Surface(
         modifier = Modifier
-            .padding(horizontal = if (compact) 2.dp else 8.dp)
-            .height(28.dp),
-        shape = ChamferShape(8.dp),
+            .padding(horizontal = if (compact) 2.dp.scaled() else 8.dp.scaled())
+            .height(28.dp.scaled()),
+        shape = ChamferShape(8.dp.scaled()),
         color = PanelTranslucent,
-        border = BorderStroke(1.dp, PanelHairline)
+        border = BorderStroke(1.dp.scaled(), PanelHairline)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = if (compact) 6.dp else 10.dp),
+            modifier = Modifier.padding(horizontal = if (compact) 6.dp.scaled() else 10.dp.scaled()),
             verticalAlignment = Alignment.CenterVertically
         ) {
             androidx.compose.foundation.layout.Box(
-                modifier = Modifier.size(10.dp)
+                modifier = Modifier.size(10.dp.scaled())
                     .scale(dotScale)
                     .clip(androidx.compose.foundation.shape.CircleShape)
                     .background(color)
             )
-            androidx.compose.foundation.layout.Spacer(modifier = Modifier.width(6.dp))
+            androidx.compose.foundation.layout.Spacer(modifier = Modifier.width(6.dp.scaled()))
             Text(
                 text = text,
                 style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
@@ -171,9 +172,9 @@ fun ModeBadge(mode: String) {
 
     Surface(
         modifier = Modifier
-            .padding(horizontal = 8.dp)
-            .height(28.dp),
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+            .padding(horizontal = 8.dp.scaled())
+            .height(28.dp.scaled()),
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp.scaled()),
         color = bgColor
     ) {
         Text(
@@ -182,7 +183,7 @@ fun ModeBadge(mode: String) {
             color = color,
             fontWeight = FontWeight.Bold,
             fontSize = 11.sp,
-            modifier = Modifier.padding(horizontal = 10.dp).fillMaxHeight().wrapContentWidth()
+            modifier = Modifier.padding(horizontal = 10.dp.scaled()).fillMaxHeight().wrapContentWidth()
         )
     }
 }

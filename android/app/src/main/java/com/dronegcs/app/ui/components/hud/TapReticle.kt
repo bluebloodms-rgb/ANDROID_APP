@@ -7,7 +7,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import com.dronegcs.app.ui.theme.scaled
 
 /**
  * Reticle drawn at the last video-tap position (mirrors the Windows app's cornerRect overlay).
@@ -20,12 +22,21 @@ fun TapReticle(
     color: Color = Color(0xFF00FF78)
 ) {
     if (positionFraction == null) return
+    // Scale in the composable scope: the Canvas body is DrawScope, where the
+    // @Composable Dp.scaled() is not callable.
+    val density = LocalDensity.current
+    val halfPx = with(density) { 26.dp.scaled().toPx() }
+    val armPx = with(density) { 11.dp.scaled().toPx() }
+    val strokePx = with(density) { 4.dp.scaled().toPx() }
+    val dotRadiusPx = with(density) { 6.dp.scaled().toPx() }
+    val dotStrokePx = with(density) { 2.dp.scaled().toPx() }
+
     Canvas(modifier = modifier) {
         val cx = size.width * positionFraction.x
         val cy = size.height * positionFraction.y
-        val half = 26.dp.toPx()
-        val arm = 11.dp.toPx()
-        val stroke = 4.dp.toPx()
+        val half = halfPx
+        val arm = armPx
+        val stroke = strokePx
 
         // Four corner brackets around the tapped point.
         val corners = listOf(
@@ -40,9 +51,9 @@ fun TapReticle(
         }
         drawCircle(
             color = color.copy(alpha = 0.6f),
-            radius = 6.dp.toPx(),
+            radius = dotRadiusPx,
             center = Offset(cx, cy),
-            style = Stroke(width = 2.dp.toPx())
+            style = Stroke(width = dotStrokePx)
         )
     }
 }
