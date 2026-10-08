@@ -55,8 +55,21 @@ import kotlin.math.roundToInt
 private const val MIN_PITCH = -90f
 private const val MAX_PITCH = 90f
 
-/** First press moves this far — a discrete nudge without holding. */
-private const val TAP_STEP_DEG = 1f
+/**
+ * Degrees a single tap on +/- moves, scaled by camera zoom: the operator
+ * needs a coarse nudge at wide angle and 1° precision once zoomed in.
+ * Integer steps only — [PitchSlider] commits whole degrees, so fractional
+ * steps would round into irregular jumps.
+ *
+ * | zoom | 1.0..2.0 | 2.0..5.0 | 5.0..10.0 |
+ * |------|----------|----------|-----------|
+ * | step | 3°       | 2°       | 1°        |
+ */
+fun pitchTapStepDeg(zoom: Float): Float = when {
+    zoom >= 5f -> 1f
+    zoom > 2f -> 2f
+    else -> 3f
+}
 
 /** Slow phase of the hold ramp: fine enough to frame with, and easy to stop. */
 private const val RAMP_FINE_STEP_DEG = 0.5f
@@ -76,10 +89,11 @@ private const val RAMP_COARSE_INTERVAL_MS = 60L
  * Three ways to move it, because one at 1 degree per tap cannot reach 45 in a
  * usable number of taps and a raw pixel drag cannot land on an exact angle:
  *
- *  - **Hold the arrow buttons** to ramp. Press steps 1 degree, then holds repeat
- *    at 0.5 deg / 100 ms for a second and 1 deg / 60 ms after, so 0 -> 45 is a
- *    single ~3 s press. This restores the auto-repeat the Python desktop app had
- *    (ui/slider_buttons_pitch.py) and the first Android rewrite dropped.
+ *  - **Hold the arrow buttons** to ramp. A press nudges [pitchTapStepDeg]
+ *    degrees for the current zoom (3° wide, 2° mid, 1° from zoom 5), then holds
+ *    repeat at 0.5 deg / 100 ms for a second and 1 deg / 60 ms after, so 0 -> 45
+ *    is a single ~3 s press. This restores the auto-repeat the Python desktop
+ *    app had (ui/slider_buttons_pitch.py) and the first Android rewrite dropped.
  *  - **Drag the track** and the draft follows the finger live; on release the
  *    value snaps to the nearest whole degree, so a drag always commits a
  *    predictable angle instead of wherever the finger happened to stop.
@@ -96,12 +110,14 @@ fun PitchSlider(
     modifier: Modifier = Modifier,
     pitch: Float,
     onPitchChange: (Float, Boolean) -> Unit,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    zoom: Float = 1f
 ) {
     // Always-current state inside gesture/launch lambdas (no stale closures)
     val currentPitch by rememberUpdatedState(pitch)
     val currentEnabled by rememberUpdatedState(enabled)
     val currentOnChange by rememberUpdatedState(onPitchChange)
+    val currentZoom by rememberUpdatedState(zoom)
 
     var trackHeightPx by remember { mutableFloatStateOf(1f) }
     // Live drag value so the thumb follows the finger; committed on release.
@@ -140,10 +156,11 @@ fun PitchSlider(
             icon = Icons.Default.ExpandLess,
             description = "Increase pitch",
             enabled = currentEnabled && pitch < MAX_PITCH,
-            // Press nudges one degree, then holding ramps (Windows parity).
+            // Press nudges a zoom-scaled number of degrees, then holding ramps
+            // (Windows parity).
             onPress = {
                 if (!currentEnabled) return@RampButton
-                commit(currentPitch + TAP_STEP_DEG)
+                commit(currentPitch + pitchTapStepDeg(currentZoom))
             },
             onRamp = { ramp(it) },
             direction = 1
@@ -237,7 +254,7 @@ fun PitchSlider(
             enabled = currentEnabled && pitch > MIN_PITCH,
             onPress = {
                 if (!currentEnabled) return@RampButton
-                commit(currentPitch - TAP_STEP_DEG)
+                commit(currentPitch - pitchTapStepDeg(currentZoom))
             },
             onRamp = { ramp(it) },
             direction = -1

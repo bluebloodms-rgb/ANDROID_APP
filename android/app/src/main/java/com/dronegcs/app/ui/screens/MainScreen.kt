@@ -367,7 +367,8 @@ fun MainScreen(
                     .fillMaxHeight(0.75f),
                 pitch = displayPitch,
                 onPitchChange = { value, isRamping -> onPitchSliderChange(value, isRamping) },
-                enabled = true  // offline-safe: sends are no-ops without a link
+                enabled = true,  // offline-safe: sends are no-ops without a link
+                zoom = zoomValue // tap step scales with zoom (pitchTapStepDeg)
             )
         }
 
