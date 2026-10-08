@@ -22,6 +22,9 @@ object MavlinkProtocol {
     private const val FRAME_CRC_LEN = 2
     private const val MAV_SEVERITY_INFO = 6
     private const val MAX_STATUSTEXT_LENGTH = 50
+    // Rate limit for CRC-failure warnings: noise bursts on the radio link
+    // produce hundreds of failures per second, which flooded logcat.
+    private const val CRC_WARN_LOG_INTERVAL_MS = 10_000L
 
     // HEARTBEAT payload constants for a GCS source (type=MAV_TYPE_GCS,
     // autopilot=MAV_AUTOPILOT_INVALID, system_status=MAV_STATE_ACTIVE).
@@ -291,7 +294,7 @@ object MavlinkProtocol {
         val crcCalculated = calculateCrc(buffer, startIdx + 1, payloadStart + payloadLen, msgId)
 
         if (crcReceived != crcCalculated) {
-            Timber.w("CRC mismatch for msgId $msgId")
+            warnCrcMismatch(msgId)
             return null
         }
 
@@ -384,6 +387,21 @@ object MavlinkProtocol {
      */
     internal fun setNextSequenceForTest(seq: Int) {
         sequenceCounter = ((seq % 256) - 1 + 256) % 256
+    }
+
+    // Rate-limited CRC-failure logging: the first failure of a quiet period
+    // logs immediately, then at most one summary per interval with a count.
+    private var crcFailCount = 0
+    private var crcFailLastLogMs = 0L
+
+    private fun warnCrcMismatch(msgId: Int) {
+        crcFailCount++
+        val now = System.currentTimeMillis()
+        if (now - crcFailLastLogMs >= CRC_WARN_LOG_INTERVAL_MS) {
+            Timber.w("CRC mismatch x$crcFailCount since last log (last msgId=$msgId)")
+            crcFailCount = 0
+            crcFailLastLogMs = now
+        }
     }
 
     private fun truncateUtf8(text: String, maxBytes: Int): String {
