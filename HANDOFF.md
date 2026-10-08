@@ -49,7 +49,7 @@ JDK from GitHub Adoptium. `/tmp` is wiped on sandbox reset — `~/.gradle`, the 
 cd /home/mohammad/Desktop/ai-priject-folder/ANDROID_APP/android
 export JAVA_HOME=/home/mohammad/jdk17
 
-./gradlew :app:testDebugUnitTest        # 51 tests
+./gradlew :app:testDebugUnitTest        # 55 tests
 ./gradlew :app:assembleDebug            # → app/build/outputs/apk/debug/app-debug.apk   (~23.8 MB)
 ./gradlew :app:assembleRelease          # debug-signed, minify OFF                       (~16.8 MB)
 ./gradlew :app:compileDebugKotlin --offline -q   # fast syntax check; exit 0 = OK
@@ -179,6 +179,10 @@ phone commands silently never reached the FC.
 | Tap-to-position | `Pos:<x>,<y>` (drone-camera 1280x720 coords) |
 
 Class map: `BALLOON=0, PERSON=1, CAR=2, DRONE=3`.
+
+Pitch tap-step is zoom-scaled (`pitchTapStepDeg(zoom)` in `PitchSlider.kt`): each ± press moves
+3° at zoom ≤ 2, 2° at zoom 2–5, and exactly 1° from zoom 5 up — whole degrees only, because
+`commit()` rounds. The hold-ramp (0.5°/100 ms → 1°/60 ms) is intentionally zoom-independent.
 
 **Flight state arrives as a STATUSTEXT reply:**
 `Op:1,St:1,Md:1,Cls:0,Spd:19.0,Zoom:1.0,Pitch:0.0,Can:0`
@@ -478,7 +482,7 @@ Lower-risk cleanups, any time:
 
 ## 15. Git state
 
-- Branch `android-gcs-bootstrap-77e8a`, **35 commits ahead of `origin`** as of 2026-10-08
+- Branch `android-gcs-bootstrap-77e8a`, **37 commits ahead of `origin`** as of 2026-10-08
   (re-measure with `git log --oneline origin/android-gcs-bootstrap-77e8a..HEAD` — this count
   goes stale). Remote:
   `https://github.com/bluebloodms-rgb/ANDROID_APP.git` (pushing needs credentials).
