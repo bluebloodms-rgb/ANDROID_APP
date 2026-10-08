@@ -530,33 +530,41 @@ class MavlinkFlightRepository(
                 delay(1000)
                 val linkState = link.currentState()
                 _flightState.update { current ->
-                    // Only devices that HAVE streamed a heartbeat before can be
-                    // declared dead by silence (e.g. the custom STATUSTEXT FC).
-                    // Devices like SIYI that never send heartbeats must stay
-                    // "Connected" as long as the Bluetooth socket is alive -
-                    // socket loss is reported by the service itself.
-                    val vehicleSilent = current.lastHeartbeat > 0 && current.isHeartbeatTimeout()
+                    // The Bluetooth socket is the source of truth for the
+                    // connection chip. Vehicle silence NEVER flips it red:
+                    // this link routinely has multi-second heartbeat gaps
+                    // (noise bursts) and the ground radio can stay connected
+                    // while the drone is off. Silence only ages the live
+                    // telemetry out to `--` (isTelemetryStale also requires a
+                    // past heartbeat, so SIYI-style silent devices are fine).
+                    val vehicleSilent = current.isTelemetryStale()
                     when {
-                        linkState.isConnected() && vehicleSilent -> {
-                            if (current.connectionState.isConnected()) {
-                                Timber.w("Heartbeat timeout - marking disconnected")
-                                vehicleSysId = null
-                                vehicleCompId = null
+                        // Link down: mirror the socket.
+                        !linkState.isConnected() ->
+                            current.copy(connectionState = linkState)
+                        // Link up: chip mirrors the socket. Heals a stale
+                        // Disconnected so a reconnect goes green immediately,
+                        // even before the first heartbeat arrives — the old
+                        // version needed this because the timeout branch wrote
+                        // Disconnected under a live socket.
+                        !current.connectionState.isConnected() ->
+                            current.copy(connectionState = linkState)
+                        // Socket alive, vehicle silent: keep the chip green,
+                        // warn once, age live telemetry to `--`.
+                        vehicleSilent -> {
+                            if (!current.telemetryStale) {
+                                Timber.w(
+                                    "Vehicle silent past stale threshold - socket " +
+                                        "still up, chip stays Connected, aging telemetry"
+                                )
                             }
-                            current.copy(
-                                connectionState = com.dronegcs.app.domain.model.ConnectionState.Disconnected("Heartbeat timeout")
-                            )
+                            current.withAgedTelemetry()
                         }
-                        // Link alive again (or it never actually dropped): trust the
-                        // link. Heals a stale Disconnected left by an earlier
-                        // timeout — otherwise the chip stays red forever, because
-                        // the link StateFlow does not re-emit a value it never
-                        // changed and telemetry keeps parsing regardless.
-                        linkState.isConnected() && !current.connectionState.isConnected() ->
-                            current.copy(connectionState = linkState)
-                        // Link dropped: mirror it even if a timeout raced it.
-                        !linkState.isConnected() && current.connectionState.isConnected() ->
-                            current.copy(connectionState = linkState)
+                        // Telemetry resumed after an aged window.
+                        current.telemetryStale -> {
+                            Timber.i("Vehicle telemetry recovered")
+                            current.copy(telemetryStale = false)
+                        }
                         else -> current
                     }
                 }

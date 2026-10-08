@@ -41,6 +41,10 @@ data class FlightState(
 
     // Heartbeat tracking
     val lastHeartbeat: Long = 0,
+    // True while the Bluetooth socket is up but the vehicle has been silent
+    // past TELEMETRY_STALE_MS: the watchdog has aged the live readings to
+    // null so the UI shows `--` instead of frozen numbers.
+    val telemetryStale: Boolean = false,
     // Wall-clock of the last server STATUSTEXT (Op:...,Md:...). Used by the UI
     // to know whether the mode chip has EVER been echoed by the drone.
     val lastStatusMessageMs: Long = 0,
@@ -123,8 +127,33 @@ data class FlightState(
         )
     }
 
-    fun isHeartbeatTimeout(): Boolean {
-        return (System.currentTimeMillis() - lastHeartbeat) > 5000
+    /**
+     * True once the vehicle has been silent long enough that live telemetry
+     * must age out to `--`. Requires a heartbeat to have been seen before, so
+     * devices that never send one (SIYI) are never "stale". Heartbeat gaps of
+     * a few seconds are normal on this link, so the threshold sits well above
+     * the 1 s heartbeat period.
+     */
+    fun isTelemetryStale(): Boolean {
+        return lastHeartbeat > 0 && (System.currentTimeMillis() - lastHeartbeat) > TELEMETRY_STALE_MS
+    }
+
+    /**
+     * Watchdog helper: drop the live-measurement fields while the vehicle is
+     * silent. Keeps state-like fields (fcMode, isArmed, mode, md/op/st) —
+     * those describe the last known state, not a live reading.
+     */
+    fun withAgedTelemetry(): FlightState {
+        return copy(
+            telemetryStale = true,
+            battery = null,
+            altitude = null,
+            altitudeAgl = null,
+            hdop = null,
+            satellites = null,
+            heading = null,
+            lastAhrs2HeadingMs = 0
+        )
     }
 
     fun updateFromCommandAck(command: Int, result: Int): FlightState {
@@ -191,8 +220,11 @@ data class FlightState(
             CARDINALS[((deg + 11.25f) / 22.5f).toInt().mod(CARDINALS.size)]
         }
 
-    private companion object {
-        val CARDINALS = arrayOf(
+    companion object {
+        /** Silence after which live telemetry ages to `--` (ms). */
+        const val TELEMETRY_STALE_MS = 10_000L
+
+        private val CARDINALS = arrayOf(
             "N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE",
             "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"
         )

@@ -1,7 +1,9 @@
 package com.dronegcs.app.domain.model
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FlightStateTest {
@@ -53,5 +55,39 @@ class FlightStateTest {
         assertEquals("W", cardinal(270f))
         assertEquals("N", cardinal(348.75f))
         assertEquals("N", cardinal(359f))
+    }
+
+    @Test
+    fun `withAgedTelemetry drops live readings but keeps state fields`() {
+        val state = FlightState()
+            .updateTelemetry(battery = 22.2f, altitude = 100f, altitudeAgl = 12f,
+                hdop = 0.9f, satellites = 14, heading = 45f)
+            .copy(fcMode = 4, isArmed = true, lastAhrs2HeadingMs = 999L, mode = "GUIDED")
+            .withAgedTelemetry()
+        assertNull(state.battery)
+        assertNull(state.altitude)
+        assertNull(state.altitudeAgl)
+        assertNull(state.hdop)
+        assertNull(state.satellites)
+        assertNull(state.heading)
+        assertEquals(0L, state.lastAhrs2HeadingMs)
+        assertTrue(state.telemetryStale)
+        // State-like fields survive: last known mode is still the truth.
+        assertEquals(4, state.fcMode)
+        assertTrue(state.isArmed)
+        assertEquals("GUIDED", state.mode)
+        // Idempotent: aging an already-aged state changes nothing.
+        assertEquals(state, state.withAgedTelemetry())
+    }
+
+    @Test
+    fun `isTelemetryStale requires a past heartbeat and the full threshold`() {
+        assertFalse("no heartbeat ever seen", FlightState().isTelemetryStale())
+        assertFalse("fresh heartbeat",
+            FlightState(lastHeartbeat = System.currentTimeMillis()).isTelemetryStale())
+        assertFalse("heartbeat just past 5s (normal gap on this link)",
+            FlightState(lastHeartbeat = System.currentTimeMillis() - 6_000).isTelemetryStale())
+        assertTrue("silent past threshold",
+            FlightState(lastHeartbeat = System.currentTimeMillis() - 11_000).isTelemetryStale())
     }
 }
