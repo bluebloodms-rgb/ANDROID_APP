@@ -4,9 +4,11 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -166,7 +168,11 @@ fun ControlDock(
                 enabled = isConnected,
                 border = BorderStroke(1.dp.scaled(), Color.White.copy(alpha = 0.5f)),
                 onClick = onSwitchModeClick,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f),
+                // The mode button hands almost all of its height to the
+                // segments so the active border can span a half of the button
+                // instead of being squeezed around the text.
+                contentPadding = PaddingValues(horizontal = 4.dp.scaled(), vertical = 0.dp)
             )
         }
     }
@@ -180,7 +186,8 @@ private fun DockButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     border: BorderStroke? = null,
-    textColor: Color = Color.White
+    textColor: Color = Color.White,
+    contentPadding: PaddingValues = ButtonDefaults.ContentPadding
 ) {
     // --- Tap feedback animation -------------------------------------------
     // Material's ripple only shows while the finger is DOWN, so it is gone by
@@ -236,7 +243,8 @@ private fun DockButton(
             contentColor = textColor,
             disabledContainerColor = container.copy(alpha = 0.35f),
             disabledContentColor = textColor.copy(alpha = 0.4f)
-        )
+        ),
+        contentPadding = contentPadding
     ) {
         label()
         if (!enabled) Spacer(Modifier.size(0.dp))
@@ -246,10 +254,11 @@ private fun DockButton(
 /**
  * One half of the segmented mode display: "MANUAL" / "AUTO".
  *
- * The ACTIVE state (the one the drone's Md: echo confirms) gets a tight
- * chamfered border around its text, bold weight and its status colour; the
- * other state fades to 35% white. With no echo at all ("---") neither is
- * active, so both simply sit faded and unbordered.
+ * The ACTIVE state (the one the drone's Md: echo confirms) gets a chamfered
+ * border that fills its whole half of the button (small inset from the
+ * edges), bold weight and its status colour; the other state fades to 35%
+ * white. With no echo at all ("---") neither is active, so both simply sit
+ * faded and unbordered.
  */
 @Composable
 private fun RowScope.ModeSegment(
@@ -258,34 +267,33 @@ private fun RowScope.ModeSegment(
     activeTint: Color,
     modifier: Modifier = Modifier
 ) {
-    // Outer box: shares the button width evenly and centres the tight chip.
+    // The Box fills its half-slot (weight × the button's inner height, which
+    // the mode DockButton opens up with vertical contentPadding = 0) so the
+    // active border turns a half of the button into the border instead of
+    // hugging the text.
     Box(
-        modifier = modifier,
+        modifier = modifier
+            .fillMaxSize()
+            .padding(3.dp.scaled())
+            .then(
+                if (active) {
+                    Modifier.border(
+                        2.dp.scaled(),
+                        activeTint,
+                        ChamferShape(6.dp.scaled())
+                    )
+                } else {
+                    Modifier
+                }
+            ),
         contentAlignment = Alignment.Center
     ) {
-        // Inner box: the border hugs the text, not the half-width slot.
-        Box(
-            modifier = Modifier
-                .then(
-                    if (active) {
-                        Modifier.border(
-                            2.dp.scaled(),
-                            activeTint,
-                            ChamferShape(4.dp.scaled())
-                        )
-                    } else {
-                        Modifier
-                    }
-                )
-                .padding(horizontal = 6.dp.scaled(), vertical = 2.dp.scaled())
-        ) {
-            Text(
-                text = name,
-                color = if (active) activeTint else Color.White.copy(alpha = 0.35f),
-                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                fontSize = 12.sp,
-                maxLines = 1
-            )
-        }
+        Text(
+            text = name,
+            color = if (active) activeTint else Color.White.copy(alpha = 0.35f),
+            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+            fontSize = 12.sp,
+            maxLines = 1
+        )
     }
 }
