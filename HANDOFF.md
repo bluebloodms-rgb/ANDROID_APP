@@ -49,7 +49,7 @@ JDK from GitHub Adoptium. `/tmp` is wiped on sandbox reset — `~/.gradle`, the 
 cd /home/mohammad/Desktop/ai-priject-folder/ANDROID_APP/android
 export JAVA_HOME=/home/mohammad/jdk17
 
-./gradlew :app:testDebugUnitTest        # 49 tests
+./gradlew :app:testDebugUnitTest        # 51 tests
 ./gradlew :app:assembleDebug            # → app/build/outputs/apk/debug/app-debug.apk   (~23.8 MB)
 ./gradlew :app:assembleRelease          # debug-signed, minify OFF                       (~16.8 MB)
 ./gradlew :app:compileDebugKotlin --offline -q   # fast syntax check; exit 0 = OK
@@ -226,15 +226,24 @@ Known quirks:
 | **HDG** (compass heading) | `AHRS2` (178) | `yaw` f32 @8 rad → deg 0..360 (0 = north) — **primary** |
 | HDG fallback | `GLOBAL_POSITION_INT` (33) | `hdg` u16 @26 centideg, `0xFFFF` = unknown; **only** writes when AHRS2 has been silent > `HEADING_FALLBACK_STALE_MS` (2 s) so two live sources can't fight over the chip |
 
-Heartbeat watchdog: 5 s timeout, and only fires if a heartbeat was ever seen. It is also the
-**reconciler** between the link and `flightState.connectionState`: every 1 s tick re-mirrors the
-Bluetooth link state (restoring `Connected` if the link is alive, or `Disconnected` if it dropped).
-A disconnect/non-Connected state also **clears `lastHeartbeat`** — carrying a stale timestamp
-across a reconnect made the watchdog stamp `Disconnected("Heartbeat timeout")` ~0.7 s after a
-fresh connection, while the link StateFlow never re-emitted (it was still `Connected`), so the
-chip stayed red forever with telemetry flowing. That was the "CONNECT shows while connected"
-bug; fixed in the same session as the segmented mode button.
+Connection-chip semantics (changed 2026-10-08): the chip mirrors the Bluetooth socket **only**.
+The 1 s watchdog never writes `Disconnected("Heartbeat timeout")` anymore — this link's measured
+heartbeat gaps are median 1 s / p90 2 s but routinely 6-30 s (and minutes) inside radio-noise
+windows, so a 5 s silence-to-disconnect flipped the chip red every 10-20 s under a live socket.
+Now, once a *past* heartbeat goes silent > `FlightState.TELEMETRY_STALE_MS` (10 s) the watchdog
+sets `telemetryStale` and calls `withAgedTelemetry()`: BAT/SAT/ALT/AGL/HDG render `--` instead of
+frozen numbers, and the next heartbeat clears the flag (`Vehicle silent...` /
+`Vehicle telemetry recovered` log pair). The mode chip is deliberately NOT aged — it keeps the
+last known mode. Link down/up still mirrors `connectionState` and `observeLinkConnectionState`
+still clears `lastHeartbeat = 0` on disconnect (reconnect must not inherit a stale clock).
+Mode-chip latency = time until the next HEARTBEAT parses (reactive, no throttle); during noise
+windows the RX stream delivers zero valid frames, which is radio-side, not app-side.
 `FlightState.fcModeName` maps ArduPilot Copter custom_mode 0..26 to names.
+The bottom MODE button draws MANUAL|AUTO as two `weight(1f)` segments; the active border fills
+its whole half-slot (ModeSegment: `fillMaxSize` + `3.dp.scaled()` inset, and the mode DockButton
+passes `contentPadding = PaddingValues(horizontal = 4.dp.scaled(), vertical = 0.dp)`).
+Do not "simplify" the border back to a text-hugging chip — with fontScale ~1.2 the text line
+nearly fills the default content box (that is exactly why v0 contentPadding is needed).
 
 Heading decoders are unit-tested pure functions in `MavlinkProtocol`
 (`decodeAhrs2YawDeg`, `decodeGlobalPositionHdgDeg`); the 16-point cardinal letter
@@ -447,6 +456,8 @@ Lower-risk cleanups, any time:
   confirm it exists in the pinned version rather than in current docs.
 - pymavlink: use the `ardupilotmega` dialect; a v2 frame is `12 + len` bytes (header is 10!);
   `x25crc` over `frame[1:-2]` plus the `crc_extra` byte.
+- `MavlinkProtocol` CRC-mismatch warnings are **rate-limited** (one summary line per 10 s with a
+  count). Noise windows yield 150+ failures/10 s — never log per-failure, it floods logcat.
 
 ---
 
@@ -467,7 +478,7 @@ Lower-risk cleanups, any time:
 
 ## 15. Git state
 
-- Branch `android-gcs-bootstrap-77e8a`, **30 commits ahead of `origin`** as of 2026-10-07
+- Branch `android-gcs-bootstrap-77e8a`, **35 commits ahead of `origin`** as of 2026-10-08
   (re-measure with `git log --oneline origin/android-gcs-bootstrap-77e8a..HEAD` — this count
   goes stale). Remote:
   `https://github.com/bluebloodms-rgb/ANDROID_APP.git` (pushing needs credentials).
