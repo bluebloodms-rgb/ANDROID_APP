@@ -49,7 +49,7 @@ JDK from GitHub Adoptium. `/tmp` is wiped on sandbox reset — `~/.gradle`, the 
 cd /home/mohammad/Desktop/ai-priject-folder/ANDROID_APP/android
 export JAVA_HOME=/home/mohammad/jdk17
 
-./gradlew :app:testDebugUnitTest        # 55 tests
+./gradlew :app:testDebugUnitTest        # 62 tests
 ./gradlew :app:assembleDebug            # → app/build/outputs/apk/debug/app-debug.apk   (~23.8 MB)
 ./gradlew :app:assembleRelease          # debug-signed, minify OFF                       (~16.8 MB)
 ./gradlew :app:compileDebugKotlin --offline -q   # fast syntax check; exit 0 = OK
@@ -183,6 +183,15 @@ Class map: `BALLOON=0, PERSON=1, CAR=2, DRONE=3`.
 Pitch tap-step is zoom-scaled (`pitchTapStepDeg(zoom)` in `PitchSlider.kt`): each ± press moves
 3° at zoom ≤ 2, 2° at zoom 2–5, and exactly 1° from zoom 5 up — whole degrees only, because
 `commit()` rounds. The hold-ramp (0.5°/100 ms → 1°/60 ms) is intentionally zoom-independent.
+
+**The state echo's `Pitch:` lags our sends by 1–2 values** (it snapshots server state, it is
+not an ACK of our command), so the display is gated by `PitchSyncState`
+(`domain/model/PitchSyncState.kt`): a tap applies locally and is held `pending` until a
+matching echo confirms it; lagged echoes are ignored meanwhile; a 5 s timeout accepts the
+last echo as truth if the command never applies. Without the gate a lagged echo snaps the
+slider back a step and the 1° throttle then swallows the *next* tap ("press does nothing") —
+seen live 2026-10-08: `TX Pitch:39, TX Pitch:36, rx Pitch:39`. Zoom has the same latent
+echo-lag but is NOT gated (display-only flicker, taps still send).
 
 **Flight state arrives as a STATUSTEXT reply:**
 `Op:1,St:1,Md:1,Cls:0,Spd:19.0,Zoom:1.0,Pitch:0.0,Can:0`
@@ -482,7 +491,7 @@ Lower-risk cleanups, any time:
 
 ## 15. Git state
 
-- Branch `android-gcs-bootstrap-77e8a`, **37 commits ahead of `origin`** as of 2026-10-08
+- Branch `android-gcs-bootstrap-77e8a`, **38 commits ahead of `origin`** as of 2026-10-08
   (re-measure with `git log --oneline origin/android-gcs-bootstrap-77e8a..HEAD` — this count
   goes stale). Remote:
   `https://github.com/bluebloodms-rgb/ANDROID_APP.git` (pushing needs credentials).

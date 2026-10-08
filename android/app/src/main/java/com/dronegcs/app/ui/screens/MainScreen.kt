@@ -81,6 +81,7 @@ import com.dronegcs.app.ui.theme.AvionicsAmber
 import com.dronegcs.app.ui.theme.UiScaleContainer
 import com.dronegcs.app.ui.theme.scaled
 import com.dronegcs.app.domain.model.ConnectionUiState
+import com.dronegcs.app.domain.model.PitchSyncState
 import com.dronegcs.app.domain.model.SelectionState
 import com.dronegcs.app.domain.model.VideoSource
 import com.dronegcs.app.ui.components.controls.BottomControlPanel
@@ -98,7 +99,6 @@ import com.dronegcs.app.viewmodel.ConnectionViewModel
 import com.dronegcs.app.viewmodel.SettingsViewModel
 import com.dronegcs.app.viewmodel.TelemetryViewModel
 import kotlinx.coroutines.delay
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -220,9 +220,17 @@ fun MainScreen(
     LaunchedEffect(startSending) {
         if (startSending) { delay(2500); startSending = false }
     }
-    var displayPitch by remember { mutableStateOf(flightState.pitch ?: 0f) }
-    var lastSentPitch by remember { mutableStateOf(0f) }
-    LaunchedEffect(flightState.pitch) { flightState.pitch?.let { displayPitch = it } }
+    // Optimistic pitch display: the drone's Pitch: echo lags our sends by
+    // 1-2 values, so a plain "display = echo" snaps the slider back a step
+    // right after a tap. PitchSyncState holds the tap until a matching echo
+    // confirms it, and only gives up (accepting the echo) after a timeout.
+    val pitchSync = remember { PitchSyncState(flightState.pitch ?: 0f) }
+    LaunchedEffect(flightState.pitch) { flightState.pitch?.let { pitchSync.onEcho(it) } }
+    LaunchedEffect(pitchSync.pending) {
+        val p = pitchSync.pending ?: return@LaunchedEffect
+        delay(5000)
+        pitchSync.onPendingTimeout(p)
+    }
 
     var tapPosition by remember { mutableStateOf<Offset?>(null) }
     var surfaceSize by remember { mutableStateOf(IntSize.Zero) }
@@ -250,15 +258,12 @@ fun MainScreen(
     }
 
     // [isRamping] is true while the operator is holding an arrow button. The ramp
-    // moves in 0.5° steps, which the 1° send threshold below would otherwise
+    // moves in 0.5° steps, which the 1° send threshold would otherwise
     // swallow — so a ramp sends every step. The ramp's own timing already caps
     // that at ~10 sends/sec, which is what keeps the Bluetooth link sane.
     fun onPitchSliderChange(value: Float, isRamping: Boolean = false) {
-        displayPitch = value
-        // Throttle: only send when the value moved by >= 1° since the last send.
         // Sends are safe no-ops without a link, so no isConnected gate here.
-        if (isRamping || abs(value - lastSentPitch) >= 1f) {
-            lastSentPitch = value
+        if (pitchSync.localChange(value, isRamping)) {
             connectionViewModel.sendPitch(value)
         }
     }
@@ -365,7 +370,7 @@ fun MainScreen(
                 modifier = Modifier
                     .width(80.dp)
                     .fillMaxHeight(0.75f),
-                pitch = displayPitch,
+                pitch = pitchSync.display,
                 onPitchChange = { value, isRamping -> onPitchSliderChange(value, isRamping) },
                 enabled = true,  // offline-safe: sends are no-ops without a link
                 zoom = zoomValue // tap step scales with zoom (pitchTapStepDeg)
