@@ -78,4 +78,34 @@ class PitchSyncStateTest {
         assertFalse(s.localChange(11f, isRamping = false))   // 0.5 tap: suppressed
         assertTrue(s.localChange(11.5f, isRamping = false))  // >= 1 degree: sent
     }
+
+    @Test
+    fun `initial pitch outside the limits is clamped`() {
+        assertEquals(90f, PitchSyncState(95f).display, 0.001f)
+        assertEquals(90f, PitchSyncState(95f).lastSent, 0.001f)
+        assertEquals(-90f, PitchSyncState(-95f).display, 0.001f)
+    }
+
+    @Test
+    fun `echo outside the limits is clamped`() {
+        val s = PitchSyncState(0f)
+        s.onEcho(91f)
+        assertEquals(90f, s.display, 0.001f)
+        assertEquals(90f, s.lastSent, 0.001f)
+        s.onEcho(-120f)
+        assertEquals(-90f, s.display, 0.001f)
+    }
+
+    @Test
+    fun `local change outside the limits is clamped before send`() {
+        val s = PitchSyncState(0f)
+        assertTrue(s.localChange(120f, isRamping = false))
+        assertEquals(90f, s.display, 0.001f)
+        assertEquals(90f, s.pending!!, 0.001f)
+        // already at the limit: a further out-of-range tap must not re-send
+        assertFalse(s.localChange(130f, isRamping = false))
+        // a clamped echo confirms the clamped pending
+        s.onEcho(90f)
+        assertNull(s.pending)
+    }
 }

@@ -42,6 +42,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dronegcs.app.domain.model.MAX_PITCH
+import com.dronegcs.app.domain.model.MIN_PITCH
 import com.dronegcs.app.ui.theme.AlertRed
 import com.dronegcs.app.ui.theme.AvionicsAmber
 import com.dronegcs.app.ui.theme.PhosphorGreen
@@ -51,9 +53,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
-
-private const val MIN_PITCH = -90f
-private const val MAX_PITCH = 90f
 
 /**
  * Degrees a single tap on +/- moves, scaled by camera zoom: the operator

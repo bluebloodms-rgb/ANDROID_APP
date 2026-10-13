@@ -263,8 +263,9 @@ fun MainScreen(
     // that at ~10 sends/sec, which is what keeps the Bluetooth link sane.
     fun onPitchSliderChange(value: Float, isRamping: Boolean = false) {
         // Sends are safe no-ops without a link, so no isConnected gate here.
+        // Send the clamped display (always within ±90°), never the raw value.
         if (pitchSync.localChange(value, isRamping)) {
-            connectionViewModel.sendPitch(value)
+            connectionViewModel.sendPitch(pitchSync.display)
         }
     }
 
