@@ -31,15 +31,17 @@ import com.dronegcs.app.ui.theme.scaled
  * see the comment on the TopBar row. Two horizontal chips would have cost ~100 dp
  * and re-broken the fit guarantee that the row is explicitly built around.
  *
- * Read-only: selection happens in the control panel. Values are optimistic (see
- * [SelectionState]) because this vehicle has no Cls:/Spd: responder.
+ * Read-only: selection happens in the control panel. Values come straight from
+ * the drone's `Cls:`/`Spd:` echo ([SelectionState.targetFromEcho] /
+ * [SelectionState.echoSpeed]) — never from a pending bottom-menu tap, so the
+ * top bar always reports what the vehicle confirmed.
  */
 @Composable
 fun TargetSpeedChip(
     selection: SelectionState,
     compact: Boolean
 ) {
-    val choice = selection.target
+    val choice = selection.targetFromEcho
 
     Surface(
         modifier = Modifier.padding(horizontal = if (compact) 1.dp else 4.dp, vertical = 4.dp),
@@ -63,7 +65,7 @@ fun TargetSpeedChip(
                 modifier = Modifier.size(if (compact) 15.dp else 19.dp)
             )
             Text(
-                text = "%.0f".format(selection.speed),
+                text = "%.0f".format(selection.echoSpeed),
                 color = ElectricBlue,
                 fontWeight = FontWeight.Bold,
                 fontSize = if (compact) 8.sp else 11.sp,

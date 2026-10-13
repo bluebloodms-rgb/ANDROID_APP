@@ -63,6 +63,15 @@ class SelectionState {
             ?: TARGET_CHOICES.firstOrNull { it.cls == echoClass }
             ?: TARGET_CHOICES.first()
 
+    /**
+     * Top-bar target icon: drone echo ONLY. A pending bottom-menu tap must
+     * never move it — the top bar reports what the vehicle confirmed, the
+     * dropdown shows the operator's optimistic selection.
+     */
+    val targetFromEcho: TargetChoice
+        get() = TARGET_CHOICES.firstOrNull { it.cls == echoClass }
+            ?: TARGET_CHOICES.first()
+
     // Set from the drone's STATUSTEXT; echoed in MainScreen so the resolved
     // getters stay pure functions of the two sources above.
     var echoClass: Int = 0
