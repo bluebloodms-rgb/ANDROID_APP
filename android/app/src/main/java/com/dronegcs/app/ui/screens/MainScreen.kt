@@ -553,7 +553,7 @@ private fun RtspConfigDialog(
                 val status = when (videoSource) {
                     is VideoSource.RtspStream -> when {
                         rtspError != null -> "Stream error: $rtspError"
-                        isBuffering -> "Buffering…"
+                        isBuffering -> "Loading…"
                         isPlaying -> "Streaming"
                         else -> "Starting…"
                     }

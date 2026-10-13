@@ -210,7 +210,7 @@ fun BufferingOverlay() {
                     modifier = Modifier.size(32.dp.scaled())
                 )
                 Text(
-                    text = "Buffering...",
+                    text = "Loading…",
                     style = MaterialTheme.typography.bodyMedium,
                     color = Color.White
                 )
