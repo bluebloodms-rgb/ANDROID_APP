@@ -228,8 +228,9 @@ class MavlinkProtocolTest {
 
         // mavgen size-sorted wire order: rate(u16 LE), target_system,
         // target_component, req_stream_id, start_stop
+        // 2026-10-14: default rate 4 Hz → 1 Hz (radio-flood fix, HANDOFF §11)
         assertArrayEquals(
-            byteArrayOf(4, 0, 0, 0, 0, 1),
+            byteArrayOf(1, 0, 0, 0, 0, 1),
             frame.copyOfRange(10, 16)
         )
         assertEquals(18, frame.size)
@@ -237,7 +238,7 @@ class MavlinkProtocolTest {
         val message = MavlinkProtocol.parseMavlinkMessage(frame)
         assertNotNull(message)
         assertEquals(MavlinkProtocol.MSG_ID_REQUEST_DATA_STREAM, message!!.msgId)
-        assertArrayEquals(byteArrayOf(4, 0, 0, 0, 0, 1), message.payload)
+        assertArrayEquals(byteArrayOf(1, 0, 0, 0, 0, 1), message.payload)
     }
 
     @Test

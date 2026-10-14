@@ -109,12 +109,19 @@ object MavlinkProtocol {
      * descending size, so req_message_rate (uint16) lands FIRST — pymavlink
      * native_format "<HBBBB". Reference frame asserted byte-for-byte against
      * pymavlink 2.4.43 in MavlinkProtocolTest.
+     *
+     * 2026-10-14: default rate dropped 4 Hz → 1 Hz. MAV_DATA_STREAM_ALL at
+     * 4 Hz flooded the half-duplex radio with ~17 message types × 4 Hz ≈ 68
+     * msg/s of FC telemetry, which — combined with the Jetson server's own TX
+     * — congested the link and delayed FC HEARTBEAT delivery (the mode chip
+     * only updates on HEARTBEAT custom_mode). 1 Hz still satisfies the §9b
+     * first-connect handshake and cuts the flood ~4×.
      */
     fun encodeRequestDataStream(
         targetSystem: Int = 0,
         targetComponent: Int = 0,
         streamId: Int = MAV_DATA_STREAM_ALL,
-        rateHz: Int = 4,
+        rateHz: Int = 1,
         startStop: Int = 1
     ): ByteArray {
         val payload = byteArrayOf(

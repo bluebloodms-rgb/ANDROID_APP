@@ -112,18 +112,20 @@ class MavlinkFlightRepository(
      * unstick the SPP bridge). Dronekit sent both automatically in the Python
      * app — this restores them in Kotlin.
      *
-     * On connect: broadcast REQUEST_DATA_STREAM (3 tries over ~1.4 s, bridges
-     * often drop the very first frame), then keep a 1 Hz GCS HEARTBEAT going
-     * until the link leaves Connected. Neither frame can arm or move the
-     * vehicle (HANDOFF §7: no COMMAND_LONG here).
+     * On connect: broadcast REQUEST_DATA_STREAM (2 tries; bridges often drop
+     * the very first frame) at 1 Hz — 2026-10-14: was 4 Hz, which flooded the
+     * half-duplex radio and delayed FC HEARTBEAT delivery (the mode chip only
+     * updates on HEARTBEAT custom_mode) — then keep a 1 Hz GCS HEARTBEAT
+     * going until the link leaves Connected. Neither frame can arm or move
+     * the vehicle (HANDOFF §7: no COMMAND_LONG here).
      */
     private fun startGcsLinkHandshake() {
         gcsHeartbeatJob?.cancel()
         gcsHeartbeatJob = scope.launch {
-            repeat(3) { attempt ->
+            repeat(2) { attempt ->
                 val ok = link.sendRaw(MavlinkProtocol.encodeRequestDataStream())
-                Timber.d("Sent REQUEST_DATA_STREAM (attempt ${attempt + 1}/3) ok=$ok")
-                if (attempt < 2) delay(700)
+                Timber.d("Sent REQUEST_DATA_STREAM (attempt ${attempt + 1}/2) ok=$ok")
+                if (attempt < 1) delay(700)
             }
             while (isActive) {
                 val ok = link.sendRaw(MavlinkProtocol.encodeHeartbeat())
