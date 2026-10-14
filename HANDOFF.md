@@ -49,7 +49,7 @@ JDK from GitHub Adoptium. `/tmp` is wiped on sandbox reset — `~/.gradle`, the 
 cd /home/mohammad/Desktop/ai-priject-folder/ANDROID_APP/android
 export JAVA_HOME=/home/mohammad/jdk17
 
-./gradlew :app:testDebugUnitTest        # 62 tests
+./gradlew :app:testDebugUnitTest        # 68 tests
 ./gradlew :app:assembleDebug            # → app/build/outputs/apk/debug/app-debug.apk   (~23.8 MB)
 ./gradlew :app:assembleRelease          # debug-signed, minify OFF                       (~16.8 MB)
 ./gradlew :app:compileDebugKotlin --offline -q   # fast syntax check; exit 0 = OK
@@ -129,7 +129,8 @@ ui/screens/MainScreen.kt        (619 L)  permissions, control-panel visibility, 
 ui/components/hud/TopBar.kt              fc-mode chip (ALT_HOLD), BAT/SAT/ALT/AGL/HDG chips,
                                          target+speed chip, BT status chip + RTSP chip (icon over
                                          action word, both state-coloured) — row must FIT, no scroll
-ui/components/hud/TargetSpeedChip.kt     selected AI target icon stacked over the speed value
+ui/components/hud/TargetSpeedChip.kt     drone-echo target icon stacked over the speed value
+                                         (ECHO ONLY — a pending bottom-menu tap never moves it)
 domain/model/TargetChoice.kt             shared TARGET_CHOICES/SPEED_PRESETS + SelectionState;
                                          every choice carries its icon COLOUR, one per class:
                                          Balloon = AlertRed, Person = PhosphorGreen,
@@ -149,6 +150,8 @@ domain/protocol/MavlinkProtocol.kt       hand-written MAVLink v2 codec (no mavli
 domain/protocol/MavlinkCrcExtra.kt       official 306-entry msgId -> crcExtra table
 domain/model/Command.kt                  the STATUSTEXT command protocol
 domain/model/FlightState.kt              immutable telemetry state + fcModeName mapping
+domain/model/PitchSyncState.kt           optimistic pitch gate (pending vs lagged echo) +
+                                         MIN_PITCH/MAX_PITCH hard clip (-90..90)
 data/video/RtspVideoRepository.kt        Media3/ExoPlayer RTSP with catch-up watchdog
 ui/theme/UiScale.kt                       LocalUiScale + Dp.scaled() for cross-device sizing
 ```
@@ -192,6 +195,14 @@ last echo as truth if the command never applies. Without the gate a lagged echo 
 slider back a step and the 1° throttle then swallows the *next* tap ("press does nothing") —
 seen live 2026-10-08: `TX Pitch:39, TX Pitch:36, rx Pitch:39`. Zoom has the same latent
 echo-lag but is NOT gated (display-only flicker, taps still send).
+
+**Pitch is hard-clipped to −90…90 everywhere** (user requirement: never higher, never lower).
+`MIN_PITCH`/`MAX_PITCH` are top-level consts in `PitchSyncState.kt` (domain) — `PitchSlider`
+imports them instead of keeping private copies. `PitchSyncState` clamps constructor input,
+`localChange` and every echo, so an out-of-range gimbal reading can never display; MainScreen
+sends `pitchSync.display` (clamped), never the raw slider callback value; `Command.SetPitch`'s
+`require(pitch in -90f..90f)` stays as the final backstop. The slider's ± buttons additionally
+disable at the limits (`pitch < MAX_PITCH` / `pitch > MIN_PITCH`).
 
 **Flight state arrives as a STATUSTEXT reply:**
 `Op:1,St:1,Md:1,Cls:0,Spd:19.0,Zoom:1.0,Pitch:0.0,Can:0`
@@ -355,19 +366,32 @@ first confirming the responder exists on the vehicle.
    to the echoed mode (green MANUAL / amber AUTO) with the `Md:` echo — the bench FC never
    sends `Md:` (only the Jetson server's sev-6 `Op:..,Md:..` stream does), so on this link both
    segments stay faded indefinitely, which is expected, not a bug.
-2. **Confirm the `Op:` responder** — same drone and same firmware build as when the Windows app
+2. **Diagnose the top Guided/AltHold chip latency** (user-reported regression; the drone went
+   offline 2026-10-13 before it could be measured). The chip is `FlightState.fcModeName`,
+   applied the instant a FC HEARTBEAT parses — there is no debounce/throttle anywhere in that
+   path, so the delay is HEARTBEAT *delivery*. Suspects, in order: (a) our own TX since §9b
+   (RDS ALL @ 4 Hz ×3 + 1 Hz GCS HEARTBEAT) overloading the shared SiYI SPP pipe — "previous
+   versions" sent nothing on connect; (b) radio-side RX noise (already measured: 14 s
+   zero-valid-frame windows, 232 CRC fails). Measure once connected: inter-arrival histogram of
+   `HEARTBEAT: custom_mode=` lines, plus `Locked onto vehicle` / `Ignored HEARTBEAT` lines to
+   verify the lock lands on the FC's sysId and not the sys=10 server. If (a): drop RDS to 1 Hz
+   and 2 attempts (still satisfies §9b) and re-measure. Needs drone + owner present. Also mine
+   the **A54's** logcat buffer first — it may still hold the 2026-10-08 working session's
+   lock-on lines.
+3. **Confirm the `Op:` responder** — same drone and same firmware build as when the Windows app
    worked? Custom FC firmware or Lua script reinstalled? Check the SiYI unit firmware.
-3. **RTSP H.264 decode** — the Media3 pipeline, restore and persistence all work offline and
+4. **RTSP H.264 decode** — the Media3 pipeline, restore and persistence all work offline and
    degrade gracefully, but **actual decode has never been observed** (no reachable stream). Verify
    against the real SIYI stream. **This is the one open item that also gates two unverified tuning
    changes** (see §11a): `bufferForPlaybackMs = 0` (no 1 s black before the first frame — watch for
    a momentary glitch on the opening frames) and the restored live-drift catch-up at 1.1x.
-   Also verify the TopBar **RTSP chip turns green while the stream plays** (amber = starting /
-   buffering with a spinning icon, red = error — the red state IS bench-verified: an unreachable
-   saved URL raises the failure snackbar and reddens the chip).
-4. **`Push` the branch** — `origin/android-gcs-bootstrap-77e8a` exists and is in sync; pushing
+   Also verify the TopBar **RTSP chip turns green while the stream plays**    (amber = starting /
+   loading with a spinning icon, red = error — the red state IS bench-verified: an unreachable
+   saved URL raises the failure snackbar and reddens the chip). The overlay/dialog wording is
+   now **"Loading…"** (was "Buffering…", user request 2026-10-13).
+5. **`Push` the branch** — `origin/android-gcs-bootstrap-77e8a` exists and is in sync; pushing
    needs credentials.
-5. Optional / user-driven: send PID values with START (currently display-only); landscape tuning;
+6. Optional / user-driven: send PID values with START (currently display-only); landscape tuning;
    night colours; haptics on ARM/TAKEOFF confirm; restore anything lost with the Settings screen.
 
 ### 11a. RTSP latency budget (all in `data/video/RtspVideoRepository.kt`)
@@ -491,7 +515,7 @@ Lower-risk cleanups, any time:
 
 ## 15. Git state
 
-- Branch `android-gcs-bootstrap-77e8a`, **38 commits ahead of `origin`** as of 2026-10-08
+- Branch `android-gcs-bootstrap-77e8a`, **41 commits ahead of `origin`** as of 2026-10-13
   (re-measure with `git log --oneline origin/android-gcs-bootstrap-77e8a..HEAD` — this count
   goes stale). Remote:
   `https://github.com/bluebloodms-rgb/ANDROID_APP.git` (pushing needs credentials).
