@@ -1,9 +1,12 @@
 package com.dronegcs.app.domain.model
 
+import androidx.compose.runtime.Immutable
+
 /**
  * Immutable flight state data class representing the current state of the drone
  * Corresponds to FlightState class in the original Python code
  */
+@Immutable
 data class FlightState(
     // Connection state
     val connectionState: ConnectionState = ConnectionState.Disconnected(),

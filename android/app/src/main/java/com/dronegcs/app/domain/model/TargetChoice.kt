@@ -1,5 +1,6 @@
 package com.dronegcs.app.domain.model
 
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -17,6 +18,7 @@ import com.dronegcs.app.ui.theme.PhosphorGreen
  * Shared by the control-panel dropdown AND the top-bar indicator so the icon,
  * the class number that goes on the wire and the label can never drift apart.
  */
+@Immutable
 data class TargetChoice(
     val cls: Int,
     val label: String,

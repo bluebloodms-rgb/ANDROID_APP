@@ -50,11 +50,12 @@ cd /home/mohammad/Desktop/ai-priject-folder/ANDROID_APP/android
 export JAVA_HOME=/home/mohammad/jdk17
 
 ./gradlew :app:testDebugUnitTest        # 68 tests
-./gradlew :app:assembleDebug            # → app/build/outputs/apk/debug/app-debug.apk   (~23.8 MB)
-./gradlew :app:assembleRelease          # debug-signed, minify OFF                       (~16.8 MB)
+./gradlew :app:assembleDebug            # → app/build/outputs/apk/debug/app-debug.apk   (~24 MB)
+./gradlew :app:assembleRelease          # release-signed, R8 minified                     (~5.7 MB)
 ./gradlew :app:compileDebugKotlin --offline -q   # fast syntax check; exit 0 = OK
 
 adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb install -r app/build/outputs/apk/release/app-release.apk   # uninstall debug first (sig mismatch)
 adb shell am start -n com.dronegcs.app/.MainActivity
 ```
 
@@ -477,6 +478,14 @@ Lower-risk cleanups, any time:
 - Landscape adb/UI quirks: Compose buttons appear as `text=`, not `content-desc=`; swipes near the
   bottom edge (y~1000) hit gesture-nav and exit the app — start swipes at y<=850; a focused
   TextField keeps re-panning above the IME, so unfocus (keyevent 111/66) before scrolling.
+- **Release signing** (2026-10-14): proper RSA keystore at `android/app/release-keystore.jks`
+  (alias `dronegcs-release`, password in `android/keystore.properties`). Both files are
+  **gitignored** — never commit them. `build.gradle.kts` reads `keystore.properties` from the
+  `android/` root via `rootProject.file()`; if the file is missing the build falls back to
+  empty passwords and fails. R8 minification + resource shrinking are ON for release; keep
+  rules live in `proguard-rules.pro`. The release APK (~5.7 MB) is ~77 % smaller than debug.
+  Debug and release use different signing keys — **uninstall the other variant** before
+  installing (signature mismatch). HANDOFF §12 removed items are enforced by deletion.
 - `svc bluetooth enable` / `svc bluetooth disable` work over adb shell; BT ships **off** on this phone.
 - `uiautomator dump` can return stale content right after a dialog state change — wait ~2 s, re-dump.
 - `uiautomator` sometimes **drops merged text nodes that are really rendered** (e.g. a "Paired
