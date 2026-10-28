@@ -40,5 +40,17 @@ class BluetoothLink @Inject constructor() {
 
     // --- Called by consumers ---
 
-    fun sendRaw(bytes: ByteArray): Boolean = _outgoing.trySend(bytes).isSuccess
+    /**
+     * Enqueue one frame for the write worker. Returns false when the link is
+     * not currently Connected: the frame would only pile up in the channel
+     * and be dropped by the write worker (it parks while disconnected), so
+     * callers can treat false as "NOT sent". The old implementation always
+     * returned true (UNLIMITED channel never rejects) which is why the
+     * retry path in the repository was dead code and offline sends looked
+     * successful in the logs.
+     */
+    fun sendRaw(bytes: ByteArray): Boolean {
+        if (!_connectionState.value.isConnected()) return false
+        return _outgoing.trySend(bytes).isSuccess
+    }
 }

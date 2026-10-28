@@ -127,8 +127,11 @@ class MavlinkFlightRepository(
                 if (attempt < 1) delay(700)
             }
             while (isActive) {
-                val ok = link.sendRaw(MavlinkProtocol.encodeHeartbeat())
-                if (!ok) Timber.w("GCS HEARTBEAT enqueue failed (link channel full)")
+                // sendRaw reports false once the link dropped; the loop is
+                // cancelled right after by observeLinkConnectionState.
+                if (!link.sendRaw(MavlinkProtocol.encodeHeartbeat())) {
+                    Timber.d("GCS HEARTBEAT not sent (link not connected)")
+                }
                 delay(1_000)
             }
         }
@@ -142,38 +145,20 @@ class MavlinkFlightRepository(
      * START = STATUSTEXT "START:TRUE[,pid...]", CANCEL = "CANCEL:TRUE,Notcare:TRUE".
      * Do NOT send COMMAND_LONG (ARM/TAKEOFF/RTL) here: the FC consumes the custom
      * STATUSTEXT protocol and COMMAND_LONG would actually arm/move the vehicle.
+     *
+     * Returns true only when the frame was actually queued for a CONNECTED
+     * link ([BluetoothLink.sendRaw]) — offline sends are reported, not
+     * silently swallowed. The old sendFrameWithRetry (5 attempts, 50 ms) was
+     * dead code: trySend on an UNLIMITED channel never failed, so retries
+     * never ran and offline sends "succeeded".
      */
     suspend fun sendCommand(command: Command): Boolean {
-        val frames = listOf(MavlinkProtocol.encodeStatustext(command.toStatustextString()))
-
-        var allSent = false
-        frames.forEach { frame ->
-            val ok = sendFrameWithRetry(frame)
-            if (ok && !allSent) allSent = true
-            if (frame.size > 14) {
-                val isCmd = frame[7].toInt() == MavlinkProtocol.MSG_ID_COMMAND_LONG
-                Timber.d(if (isCmd) "Sent COMMAND_LONG frame (${frame.size} bytes)" else "Sent STATUSTEXT: ${command.toStatustextString()}")
-            }
-        }
-        return allSent
-    }
-
-    /**
-     * Send one raw MAVLink frame with retry logic: 5 attempts with 50ms delay
-     */
-    private suspend fun sendFrameWithRetry(frame: ByteArray): Boolean {
-        repeat(5) { attempt ->
-            try {
-                link.sendRaw(frame)
-                if (attempt > 0) Timber.d("Resent frame (attempt ${attempt + 1})")
-                return true
-            } catch (e: Exception) {
-                Timber.w(e, "Send attempt ${attempt + 1} failed")
-                if (attempt < 4) delay(50)
-            }
-        }
-        Timber.e("Failed to send frame after 5 retries")
-        return false
+        val text = command.toStatustextString()
+        val frame = MavlinkProtocol.encodeStatustext(text)
+        val ok = link.sendRaw(frame)
+        if (ok) Timber.d("Sent STATUSTEXT: $text")
+        else Timber.w("NOT sent (link not connected): $text")
+        return ok
     }
 
     // Convenience methods matching Python API

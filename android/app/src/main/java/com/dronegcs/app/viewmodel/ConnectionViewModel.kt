@@ -286,9 +286,15 @@ class ConnectionViewModel @Inject constructor(
         }
     }
 
+    private val _sendRejectedAt = MutableStateFlow(0L)
+
+    /** Wall-clock of the last command that could not be queued (link down). */
+    val sendRejectedAt = _sendRejectedAt.asStateFlow()
+
     fun sendCommand(command: Command) {
         viewModelScope.launch {
-            mavlinkRepository.sendCommand(command)
+            val ok = mavlinkRepository.sendCommand(command)
+            if (!ok) _sendRejectedAt.value = System.currentTimeMillis()
         }
     }
 

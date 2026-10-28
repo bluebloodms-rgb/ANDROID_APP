@@ -234,6 +234,12 @@ fun MainScreen(
     LaunchedEffect(startSending) {
         if (startSending) { delay(2500); startSending = false }
     }
+    // A rejected send (link down) must not leave the dock on "SENDING…" for
+    // 2.5 s pretending something went out — revert the hint at once.
+    val sendRejectedAt by connectionViewModel.sendRejectedAt.collectAsStateWithLifecycle()
+    LaunchedEffect(sendRejectedAt) {
+        if (sendRejectedAt > 0L) startSending = false
+    }
     // Optimistic pitch display: the drone's Pitch: echo lags our sends by
     // 1-2 values, so a plain "display = echo" snaps the slider back a step
     // right after a tap. PitchSyncState holds the tap until a matching echo
