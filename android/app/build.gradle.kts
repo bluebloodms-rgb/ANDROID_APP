@@ -3,6 +3,7 @@ import java.util.Properties
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
     id("com.google.dagger.hilt.android")
     id("com.google.devtools.ksp")
 }
@@ -20,8 +21,8 @@ android {
         // gets installed, and versionName per work batch (patch = fixes only,
         // minor = features/deps/toolchain). The session log header prints both
         // plus GIT_SHA, so any two devices/logs can be compared build-for-build.
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
 
         // Short git hash of the nested ANDROID_APP repo at build time — two
         // installs of the same versionName are distinguishable in gcs.log.
@@ -84,9 +85,8 @@ android {
         compose = true
         buildConfig = true
     }
-    composeOptions {
-        kotlinCompilerExtensionVersion = "1.5.8"
-    }
+    // (composeOptions removed: with Kotlin 2.x the compiler is configured by
+    // org.jetbrains.kotlin.plugin.compose; strong skipping is on by default.)
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -96,7 +96,7 @@ android {
 
 dependencies {
     // Jetpack Compose BOM
-    val composeBom = platform("androidx.compose:compose-bom:2024.05.00")
+    val composeBom = platform("androidx.compose:compose-bom:2024.09.03")
     implementation(composeBom)
     androidTestImplementation(composeBom)
 
@@ -119,8 +119,8 @@ dependencies {
     implementation("androidx.hilt:hilt-navigation-compose:1.1.0")
 
     // Coroutines
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.1")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-guava:1.7.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-guava:1.8.1")
 
     // Timber logging
     implementation("com.jakewharton.timber:timber:5.0.1")
