@@ -18,7 +18,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import timber.log.Timber
-import com.dronegcs.app.BuildConfig
 
 /**
  * Repository for MAVLink flight data
@@ -361,7 +360,7 @@ class MavlinkFlightRepository(
     }
 
     private fun processStatustext(text: String) {
-        if (BuildConfig.DEBUG) Timber.d("[RX STATUSTEXT] $text")
+        Timber.d("[RX STATUSTEXT] $text")
         _flightState.update { current ->
             current.updateFromMessage(text)
         }
@@ -387,7 +386,7 @@ class MavlinkFlightRepository(
         _flightState.update { current ->
             current.updateHeartbeat(armed = armed, customMode = mc)
         }
-        if (BuildConfig.DEBUG) Timber.d("HEARTBEAT: custom_mode=$mc armed=$armed")
+        Timber.d("HEARTBEAT: custom_mode=$mc armed=$armed")
     }
 
     private fun processBattery(message: MavlinkMessage) {
@@ -401,7 +400,7 @@ class MavlinkFlightRepository(
                 _flightState.update { current ->
                     current.updateTelemetry(battery = voltageMv / 1000.0f)
                 }
-                if (BuildConfig.DEBUG) Timber.d("BATTERY_STATUS: battery=%.2fV", voltageMv / 1000.0f)
+                Timber.d("BATTERY_STATUS: battery=%.2fV", voltageMv / 1000.0f)
             }
         }
     }
@@ -416,7 +415,7 @@ class MavlinkFlightRepository(
                 _flightState.update { current ->
                     current.updateTelemetry(battery = voltageMv / 1000.0f)
                 }
-                if (BuildConfig.DEBUG) Timber.d("SYS_STATUS: battery=%.2fV", voltageMv / 1000.0f)
+                Timber.d("SYS_STATUS: battery=%.2fV", voltageMv / 1000.0f)
             }
         }
     }
@@ -451,7 +450,7 @@ class MavlinkFlightRepository(
 
             val satellites = message.payload[29].toInt() and 0xFF
 
-            if (BuildConfig.DEBUG) Timber.d("GPS_RAW_INT: eph=%d -> hdop=%.2f sats=%d", eph, hdop, satellites)
+            Timber.d("GPS_RAW_INT: eph=%d -> hdop=%.2f sats=%d", eph, hdop, satellites)
 
             _flightState.update { current ->
                 current.updateTelemetry(
@@ -472,7 +471,7 @@ class MavlinkFlightRepository(
                 .order(java.nio.ByteOrder.LITTLE_ENDIAN).int / 1e7
             val lon = java.nio.ByteBuffer.wrap(message.payload, 8, 4)
                 .order(java.nio.ByteOrder.LITTLE_ENDIAN).int / 1e7
-            if (BuildConfig.DEBUG) Timber.d("GLOBAL_POSITION_INT: lat=%.7f lon=%.7f", lat, lon)
+            Timber.d("GLOBAL_POSITION_INT: lat=%.7f lon=%.7f", lat, lon)
         }
 
         // Heading fallback: hdg (centidegrees, 0xFFFF = unknown). Only used when
@@ -506,7 +505,7 @@ class MavlinkFlightRepository(
             Float.NaN
         }
         val headingDeg = MavlinkProtocol.decodeAhrs2YawDeg(message.payload)
-        if (BuildConfig.DEBUG) Timber.d("AHRS2: altitude=%.2fm heading=%s", altitude, headingDeg)
+        Timber.d("AHRS2: altitude=%.2fm heading=%s", altitude, headingDeg)
 
         // Altitude and heading are independent: a bad altitude must not drop a
         // good heading, and vice versa.
