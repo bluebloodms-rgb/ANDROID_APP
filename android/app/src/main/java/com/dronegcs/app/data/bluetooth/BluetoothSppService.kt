@@ -27,9 +27,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 import java.io.IOException
 import java.util.UUID
@@ -50,6 +50,11 @@ class BluetoothSppService : Service() {
     private var serviceScope: CoroutineScope = CoroutineScope(Dispatchers.IO)
     private var readJob: Job? = null
     private var connectJob: Job? = null
+    private var connectWatchdogJob: Job? = null
+
+    /** Set by the connect watchdog so the IOException handler can say WHY. */
+    @Volatile
+    private var connectTimedOut = false
 
     // Bluetooth objects
     private var bluetoothSocket: BluetoothSocket? = null
@@ -105,10 +110,13 @@ class BluetoothSppService : Service() {
     // --- Public API ---
 
     fun connect(device: BluetoothDevice) {
-        if (isConnected) {
-            Timber.w("Already connected, disconnecting first")
-            disconnectInternal()
-        }
+        // Tear down whatever is in flight or active FIRST. Overlapping
+        // connects used to race on bluetoothSocket: the old job's late
+        // `bluetoothSocket = socket` assignment overwrote the new socket, and
+        // a stale connect() completing later could publish Connected and
+        // resurrect a connection the user had already cancelled.
+        disconnectInternal()
+        connectTimedOut = false
 
         try {
             link.publishState(ConnectionState.Connecting(device.name))
@@ -116,25 +124,34 @@ class BluetoothSppService : Service() {
 
             connectJob = serviceScope.launch {
                 val socket = try {
-                    withTimeoutOrNull(10000) {
-                        device.createRfcommSocketToServiceRecord(UUID.fromString(MavlinkProtocol.SPP_UUID))
-                    }
+                    device.createRfcommSocketToServiceRecord(UUID.fromString(MavlinkProtocol.SPP_UUID))
                 } catch (e: SecurityException) {
                     Timber.e(e, "Missing BLUETOOTH_CONNECT permission")
                     link.publishState(ConnectionState.Error("Bluetooth permission missing"))
                     return@launch
                 }
 
-                if (socket == null) {
-                    Timber.e("Failed to create RFCOMM socket (timeout)")
-                    link.publishState(ConnectionState.Error("Failed to create socket"))
-                    return@launch
-                }
-
                 bluetoothSocket = socket
 
                 try {
+                    // THE blocking call. createRfcommSocketToServiceRecord()
+                    // above is instant — the old withTimeoutOrNull(10s) wrapped
+                    // IT instead of this connect(), so a wedged RFCOMM
+                    // peer (accepts ACL, never completes the channel — HANDOFF
+                    // §4) blocked this thread FOREVER: no timeout, and plain
+                    // coroutine cancel() cannot unblock it. The watchdog below
+                    // aborts it the only way possible: socket.close().
                     socket.connect()
+
+                    // connect() is not a suspension point: if the user (or a
+                    // newer connect()) superseded us while we were blocked,
+                    // silently drop this socket instead of publishing state.
+                    if (!isActive || bluetoothSocket !== socket) {
+                        Timber.d("Stale RFCOMM connect completed after being superseded — discarded")
+                        closeAsync(socket)
+                        return@launch
+                    }
+
                     isConnected = true
                     link.publishState(ConnectionState.Connected(device.name ?: "Unknown", device.address))
                     Timber.d("Connected to ${device.name} (${device.address})")
@@ -146,8 +163,33 @@ class BluetoothSppService : Service() {
                     updateNotification()
                 } catch (e: IOException) {
                     Timber.e(e, "Connection failed")
-                    link.publishState(ConnectionState.Error("Connection failed: ${e.message}"))
-                    closeSocket()
+                    val stale = bluetoothSocket
+                    if (stale === socket || stale == null) {
+                        // We still own the slot: report and clean up.
+                        bluetoothSocket = null
+                        closeAsync(stale ?: socket)
+                        link.publishState(
+                            if (connectTimedOut) ConnectionState.Error("Connect timed out (radio not accepting)")
+                            else ConnectionState.Error("Connection failed: ${e.message}")
+                        )
+                    } else {
+                        // A newer connect() owns bluetoothSocket now — just
+                        // discard this socket without touching shared state.
+                        closeAsync(socket)
+                    }
+                    connectTimedOut = false
+                }
+            }
+
+            // Connect watchdog: the RFCOMM connect can block forever on a
+            // wedged radio; socket.close() from here turns it into an
+            // IOException on the connect thread → normal error path.
+            connectWatchdogJob = serviceScope.launch {
+                delay(CONNECT_TIMEOUT_MS)
+                if (connectJob?.isActive == true && !isConnected) {
+                    Timber.w("RFCOMM connect timed out after ${CONNECT_TIMEOUT_MS}ms — closing socket to abort")
+                    connectTimedOut = true
+                    closeAsync(bluetoothSocket)
                 }
             }
         } catch (e: SecurityException) {
@@ -251,6 +293,7 @@ class BluetoothSppService : Service() {
     private fun disconnectInternal() {
         isConnected = false
         connectJob?.cancel()
+        connectWatchdogJob?.cancel()
         readJob?.cancel()
         // Deliberately NOT touching the write worker: the single SppWriteWorker
         // started in onCreate() must outlive disconnects (it drops frames while
@@ -273,12 +316,6 @@ class BluetoothSppService : Service() {
         } catch (e: IOException) {
             Timber.w(e, "Error closing socket")
         }
-    }
-
-    /** Sync close — only for fresh sockets on the connect-failure path. */
-    private fun closeSocket() {
-        closeQuietly(bluetoothSocket)
-        bluetoothSocket = null
     }
 
     private fun createNotificationChannel() {
@@ -343,5 +380,8 @@ class BluetoothSppService : Service() {
         const val EXTRA_DEVICE = "device"
         const val EXTRA_COMMAND = "command"
         const val EXTRA_BYTES = "bytes"
+
+        /** The connect() watchdog aborts an RFCOMM connect still blocked after this. */
+        const val CONNECT_TIMEOUT_MS = 10_000L
     }
 }
