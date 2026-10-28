@@ -222,7 +222,11 @@ class FileLogTree(
         val crashes = directory.listFiles { f -> f.name.startsWith("crash-") && f.name.endsWith(".txt") }
             ?: return
         if (crashes.size < MAX_CRASH_FILES) return
-        crashes.sortedBy { it.lastModified() }
+        // lastModified alone is not deterministic: crash files created in the
+        // same millisecond sort in filesystem order, which once flipped which
+        // files counted as "newest" (unit-test flake). File names embed a
+        // timestamp with second precision — stable tie-break.
+        crashes.sortedWith(compareBy({ it.lastModified() }, { it.name }))
             .take(crashes.size - MAX_CRASH_FILES + 1)
             .forEach { it.delete() }
     }
