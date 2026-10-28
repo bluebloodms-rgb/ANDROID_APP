@@ -204,30 +204,35 @@ class MavlinkFlightRepository(
         }
     }
 
-    // Persistent buffer across chunks - frames often span 64-byte BT reads
-    private val pending = java.io.ByteArrayOutputStream()
+    // Persistent reassembly buffer across chunks — frames often span 64-byte
+    // BT reads. Parsed IN PLACE (FrameBuffer + parseFrameAt): the old pipeline
+    // copied the whole buffer per chunk AND the whole tail per frame attempt
+    // (O(N²) per burst, Handoff §9d).
+    private val pending = FrameBuffer()
+    private val parseLock = Any()
 
     private fun parseMavlinkData(bytes: ByteArray) {
-        synchronized(pending) {
-            pending.write(bytes, 0, bytes.size)
-            val buf = pending.toByteArray()
-            var offset = 0
+        synchronized(parseLock) {
+            pending.append(bytes)
             val stx = MavlinkProtocol.MAVLINK_STX.toByte()
+            var offset = 0
 
             while (true) {
                 // sync to next STX candidate
-                while (offset < buf.size && buf[offset] != stx) offset++
-                if (offset >= buf.size) { offset = buf.size; break }
-                val remaining = buf.size - offset
+                offset = pending.indexOf(stx, offset)
+                if (offset < 0) { offset = pending.size; break }
+                val remaining = pending.size - offset
 
                 // need at least a minimal v2 frame to decide anything
                 if (remaining < 12) break // wait for more data
 
-                val payloadLen = buf[offset + 1].toInt() and 0xFF
+                val payloadLen = pending[offset + 1].toInt() and 0xFF
                 val totalLen = 10 + payloadLen + 2
                 if (remaining < totalLen) break // partial frame - wait for the rest
 
-                val message = MavlinkProtocol.parseMavlinkMessage(buf.copyOfRange(offset, buf.size))
+                // Zero-copy parse at the known STX; the payload is the only
+                // allocation (exactly payloadLen bytes).
+                val message = MavlinkProtocol.parseFrameAt(pending.backing(), offset, pending.size)
                 if (message != null) {
                     processMavlinkMessage(message)
                     offset += totalLen
@@ -238,14 +243,8 @@ class MavlinkFlightRepository(
             }
 
             // keep unparsed tail for next chunk; guard against garbage flood
-            if (offset > 0) {
-                val leftover = buf.copyOfRange(offset, buf.size)
-                pending.reset()
-                if (leftover.size <= 4096) {
-                    pending.write(leftover, 0, leftover.size)
-                } else {
-                    Timber.w("Parse buffer overflow (${leftover.size}B) - flushed")
-                }
+            if (offset > 0 && !pending.compact(offset)) {
+                Timber.w("Parse buffer overflow (> ${FrameBuffer.MAX_KEEP_BYTES}B tail) - flushed")
             }
         }
     }

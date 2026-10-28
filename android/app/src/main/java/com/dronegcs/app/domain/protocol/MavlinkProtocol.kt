@@ -254,6 +254,26 @@ object MavlinkProtocol {
         }
     }
 
+    /**
+     * Parse ONE MAVLink v2 frame whose header starts at [startIdx], reading
+     * straight out of [buffer] between [startIdx] and [endExclusive] — no
+     * copy of the frame prefix, no STX rescan (the repository's parse loop
+     * already located the STX). The payload is the only allocation (a copy of
+     * exactly payloadLen bytes, as [MavlinkMessage] owns its payload).
+     *
+     * Returns null for a false STX, a partial frame, an unsupported signed
+     * frame, or a CRC failure — the caller then resyncs by advancing past
+     * this STX candidate.
+     */
+    fun parseFrameAt(buffer: ByteArray, startIdx: Int, endExclusive: Int = buffer.size): MavlinkMessage? {
+        return try {
+            parseFrameAtInternal(buffer, startIdx, endExclusive)
+        } catch (e: Exception) {
+            Timber.w(e, "Malformed MAVLink frame discarded")
+            null
+        }
+    }
+
     private fun parseMavlinkMessageInternal(buffer: ByteArray): MavlinkMessage? {
         // Find STX (0xFD, MAVLink v2)
         var startIdx = -1
@@ -264,8 +284,13 @@ object MavlinkProtocol {
             }
         }
         if (startIdx == -1) return null
+        return parseFrameAtInternal(buffer, startIdx, buffer.size)
+    }
 
-        val remaining = buffer.size - startIdx
+    private fun parseFrameAtInternal(buffer: ByteArray, startIdx: Int, endExclusive: Int): MavlinkMessage? {
+        if (startIdx < 0 || startIdx >= endExclusive) return null
+        if ((buffer[startIdx].toInt() and 0xFF) != MAVLINK_STX) return null
+        val remaining = endExclusive - startIdx
 
         // Standard MAVLink v2 frame:
         // STX(1) len(1) incompat(1) compat(1) seq(1) sysid(1) compid(1) msgid(3) payload(len) crc(2)
