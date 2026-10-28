@@ -1,9 +1,12 @@
 package com.dronegcs.app.ui.screens
 
 import android.Manifest
+import android.app.Activity
 import android.bluetooth.BluetoothDevice
+import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.os.Build
+import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -50,6 +53,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -125,6 +129,23 @@ fun MainScreen(
 
     val isConnected = connectionUiState is ConnectionUiState.Connected
     val isConnecting = connectionUiState is ConnectionUiState.Connecting
+
+    // B9: a ground-control station must not doze mid-operation. The screen
+    // sleeping kills the BT link state visibility, drops the live video and
+    // re-arms doze restrictions (observed on the MK15: screen re-dozed during
+    // a session). FLAG_KEEP_SCREEN_ON holds the screen only while this window
+    // is visible — backgrounded/home-pressed still allows normal sleep.
+    val activity = remember(context) {
+        var ctx: android.content.Context = context
+        while (ctx !is Activity && ctx is ContextWrapper) ctx = ctx.baseContext
+        ctx as? Activity
+    }
+    DisposableEffect(activity) {
+        activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose {
+            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
 
     // ---------- Runtime permissions ----------
     var cameraGranted by remember {
