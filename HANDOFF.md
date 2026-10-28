@@ -49,7 +49,7 @@ JDK from GitHub Adoptium. `/tmp` is wiped on sandbox reset — `~/.gradle`, the 
 cd /home/mohammad/Desktop/ai-priject-folder/ANDROID_APP/android
 export JAVA_HOME=/home/mohammad/jdk17
 
-./gradlew :app:testDebugUnitTest        # 68 tests
+./gradlew :app:testDebugUnitTest        # 81 tests
 ./gradlew :app:assembleDebug            # → app/build/outputs/apk/debug/app-debug.apk   (~24 MB)
 ./gradlew :app:assembleRelease          # release-signed, R8 minified                     (~5.7 MB)
 ./gradlew :app:compileDebugKotlin --offline -q   # fast syntax check; exit 0 = OK
@@ -59,19 +59,20 @@ adb install -r app/build/outputs/apk/release/app-release.apk   # uninstall debug
 adb shell am start -n com.dronegcs.app/.MainActivity
 ```
 
-**Unit tests: 49 total, all green** (`MavlinkProtocolTest` 18, `CommandTest` 12,
-`HeadingDecodeTest` 10, `FlightStateTest` 5, `VideoCoordinateMapperTest` 3, `RealFrameTest` 1).
-Older docs said "44", "26/26", "29" — all stale. Coverage is **protocol-only**: nothing covers
+**Unit tests: 81 total, all green** (`MavlinkProtocolTest` 18, `CommandTest` 12,
+`PitchSyncStateTest` 10, `HeadingDecodeTest` 10, `FileLogTreeTest` 13, `FlightStateTest` 7,
+`PitchTapStepTest` 4, `SelectionStateTest` 3, `VideoCoordinateMapperTest` 3, `RealFrameTest` 1).
+Older docs said "44", "49", "68" — all stale. Coverage is **protocol + logging**: nothing covers
 `BluetoothSppService`, `MavlinkFlightRepository`, any ViewModel, or Compose UI
 (`src/androidTest/` is empty). The heading field decoders in `MavlinkProtocol` ARE covered.
 
-**Release build:** minification and resource shrinking are **disabled on purpose** (`c9f5c66`).
-R8 full-mode was stripping reflection-reached code (Hilt's generated Dagger graph, DataStore,
-Media3, CameraX) and causing release-only bugs. Release is now byte-parity with debug except
-for the `debuggable` flag and `BuildConfig.DEBUG` log gates. Verified: no `minifyReleaseWithR8`
-in the task graph, app classes unobfuscated in `classes3.dex`. Note
-`app/build/outputs/mapping/release/mapping.txt` is a **stale artifact from a Sep 14 minified
-build** — its presence does not mean R8 ran.
+**Release build:** R8 full-mode + resource shrinking are **ON** (`fd76ece`, 2026-10-14) with the
+keep rules in `proguard-rules.pro`; signed from `android/app/release-keystore.jks` via
+`android/keystore.properties` (both gitignored — see §13). Release is byte-parity with debug
+except for the `debuggable` flag and the **planted trees**: debug plants `DebugTree` (logcat) +
+`FileLogTree`, release plants `FileLogTree` only — release **logcat is silent by design**; read
+the on-device file instead (§5 "On-device log files"). There are no `BuildConfig.DEBUG` log
+gates left at call sites (removed 2026-10-28) — level policy lives in the trees.
 
 ---
 
@@ -121,6 +122,40 @@ list → tap the device row. **Two SIYI units are in range:** `SIYI-5902216128`
 `41:42:E4:6E:8A:33` is ours; `SIYI-5902210770` `41:42:83:D2:50:E0` is a neighbour — do not
 tap the wrong one.
 
+### On-device log files (added 2026-10-28)
+
+The app writes a clean log file to local storage in **debug AND release** — no export UI,
+pull it whenever a problem needs diagnosing:
+
+```bash
+adb pull /sdcard/Android/data/com.dronegcs.app/files/logs/ ./gcs-logs
+less gcs-logs/gcs.log                       # current file, appended across app runs
+grep -n "MARK" gcs-logs/*.log               # jump to manual bookmarks
+grep "HEARTBEAT: custom_mode" gcs-logs/gcs.log | ...   # mode/gap analysis (see §11.2)
+```
+
+- **Location / rotation:** `gcs.log` + `gcs.log.1..4`, 4 MB each (20 MB cap), newest in
+  `gcs.log`. Crash context lives in separate `crash-<session>-<ts>.txt` (stack trace + last
+  200 log lines; newest 5 kept).
+- **Line format** (logcat-like, so grep recipes transfer):
+  `2026-10-28 09:41:24.657 D/ConnectionViewModel: ...` — thread name in `[brackets]` only
+  off the main thread. Every app start re-opens with a
+  `======== DroneGCS <ver> (<code>) <build> | <maker model> | Android <v> | session <id> ========`
+  header line.
+- **Level:** file gets DEBUG+ only; `Timber.v` per-frame spam (Ignored/Unhandled, up to ~65/s)
+  stays logcat-only. Release logcat is silent — the FILE is the release diagnostic channel.
+- **Redaction (file only, logcat stays raw):** BT MACs keep only the last 2 octets
+  (`**:**:**:**:50:E0`), RTSP `user:pass@` becomes `***:***@`. lat/lon and command text are
+  kept — logs can contain flight position, treat pulls as sensitive.
+- **MARK button** (collapsible control panel, dock chevron): writes `=== MARK #n (manual) ===`
+  + Toast, so a long file can be jumped to the moment a problem was spotted.
+- **Implementation:** `data/logging/FileLogTree.kt` (Timber tree), `CrashLogger.kt`,
+  `LogMarker.kt`; planted in `DroneGCSApplication`. Level policy lives in the trees — never
+  re-add `if (BuildConfig.DEBUG)` at call sites (that pattern was removed 2026-10-28).
+- **Pull BEFORE `adb uninstall`** — logs are app-private and die with the app (same trap as the
+  debug/release variant swap). Some OEM/Android builds block `adb shell` access to
+  `Android/data/`; verified working on the G990E (Android 16, 2026-10-28).
+
 ---
 
 ## 6. Architecture
@@ -141,12 +176,16 @@ ui/components/controls/ControlDock.kt    slim bottom dock: chevron | START | CAN
                                          label is SEGMENTED "MANUAL | AUTO" — the drone-echoed
                                          state gets a 2dp border + bold + green/amber, the other
                                          fades; no echo yet = both faded)
-ui/components/controls/BottomControlPanel.kt  slide-up panel: PID rows, Speed/Target dropdowns
-                                         Speed/Target dropdowns
+ui/components/controls/BottomControlPanel.kt  slide-up panel: PID rows, Speed/Target dropdowns,
+                                         MARK (manual bookmark into the on-device log, §5)
 ui/components/video/VideoSurface.kt      CameraX preview OR Media3 PlayerView (RTSP)
 viewmodel/ConnectionViewModel.kt         connect/disconnect/reconnect, send* wrappers
 data/bluetooth/BluetoothSppService.kt    foreground service, RFCOMM socket, read loop + write worker
-data/mavlink/MavlinkFlightRepository.kt  (476 L) parse/telemetry/command dispatch — the core
+data/logging/FileLogTree.kt              Timber tree -> gcs.log (+ .1..4 rotation): DEBUG+ level
+                                         policy, MAC/RTSP redaction, 200-line ring, crash dumps
+data/logging/CrashLogger.kt              uncaught-exception handler -> crash-*.txt (§5)
+data/logging/LogMarker.kt                MARK button target: === MARK #n === line
+data/mavlink/MavlinkFlightRepository.kt  (580 L) parse/telemetry/command dispatch — the core
 domain/protocol/MavlinkProtocol.kt       hand-written MAVLink v2 codec (no mavlink library)
 domain/protocol/MavlinkCrcExtra.kt       official 306-entry msgId -> crcExtra table
 domain/model/Command.kt                  the STATUSTEXT command protocol
@@ -315,11 +354,12 @@ original got both for free from dronekit (`core/flight_interface.py`). The FC/SP
 starts streaming once the host talks first; Mission Planner was masking the bug.
 
 **Fix:** `MavlinkFlightRepository.observeLinkConnectionState()` (`:79`) launches
-`startGcsLinkHandshake()` (`:120`) on every `Connected`: 3× `REQUEST_DATA_STREAM`
-(~1.4 s apart), then `HEARTBEAT` every 1 s. The job is cancelled whenever the link leaves
-Connected (`gcsHeartbeatJob`). Encoders: `MavlinkProtocol.encodeHeartbeat()` (`:85`),
-`encodeRequestDataStream()` (`:110`) — both via the shared `buildFrame()` (`:347`), RDS in
-size-sorted wire order (§7).
+`startGcsLinkHandshake()` (`:120`) on every `Connected`: 2× `REQUEST_DATA_STREAM`
+(~0.7 s apart) at **1 Hz** (was 3× @ 4 Hz — the 4 Hz ALL-stream flood was measured
+2026-10-28 to congest the half-duplex radio; see §11.2), then `HEARTBEAT` every 1 s. The job
+is cancelled whenever the link leaves Connected (`gcsHeartbeatJob`). Encoders:
+`MavlinkProtocol.encodeHeartbeat()` (`:85`), `encodeRequestDataStream()` (`:110`) — both via
+the shared `buildFrame()` (`:347`), RDS in size-sorted wire order (§7).
 
 **Bench-verified 2026-10-07:** on connect the FC answers the FIRST RDS with a 64-byte chunk
 within milliseconds and streams continuously (`AHRS2`, `GPS_RAW_INT`, `SYS_STATUS`,
@@ -367,18 +407,20 @@ first confirming the responder exists on the vehicle.
    to the echoed mode (green MANUAL / amber AUTO) with the `Md:` echo — the bench FC never
    sends `Md:` (only the Jetson server's sev-6 `Op:..,Md:..` stream does), so on this link both
    segments stay faded indefinitely, which is expected, not a bug.
-2. **Diagnose the top Guided/AltHold chip latency** (user-reported regression; the drone went
-   offline 2026-10-13 before it could be measured). The chip is `FlightState.fcModeName`,
-   applied the instant a FC HEARTBEAT parses — there is no debounce/throttle anywhere in that
-   path, so the delay is HEARTBEAT *delivery*. Suspects, in order: (a) our own TX since §9b
-   (RDS ALL @ 4 Hz ×3 + 1 Hz GCS HEARTBEAT) overloading the shared SiYI SPP pipe — "previous
-   versions" sent nothing on connect; (b) radio-side RX noise (already measured: 14 s
-   zero-valid-frame windows, 232 CRC fails). Measure once connected: inter-arrival histogram of
-   `HEARTBEAT: custom_mode=` lines, plus `Locked onto vehicle` / `Ignored HEARTBEAT` lines to
-   verify the lock lands on the FC's sysId and not the sys=10 server. If (a): drop RDS to 1 Hz
-   and 2 attempts (still satisfies §9b) and re-measure. Needs drone + owner present. Also mine
-   the **A54's** logcat buffer first — it may still hold the 2026-10-08 working session's
-   lock-on lines.
+2. **Diagnose the top Guided/AltHold chip latency** (user-reported regression). Partially done
+   2026-10-28 (Jetson OFF, G990E): the chip is `FlightState.fcModeName`, applied the instant a
+   FC HEARTBEAT parses — no debounce anywhere — so the delay is HEARTBEAT *delivery*.
+   **Suspect (a) confirmed and FIXED (`1dcb921`)**: our own §9b TX requested
+   `MAV_DATA_STREAM_ALL @ 4 Hz` = ~68 msg/s of FC telemetry over the shared SiYI SPP pipe.
+   Dropping RDS to 1 Hz / 2 attempts, Jetson-off A/B (3 min vs 1 min captures):
+   unhandled msg/s 63→15, CRC fails/s 1.8→0.77, heartbeat inter-arrival max 2027→1070 ms
+   (p90 1153→1023 ms), no gap >2.5 s. Mode switch is architecturally
+   app STATUSTEXT → Jetson server → SET_MODE → FC → next HEARTBEAT `custom_mode` → chip —
+   with the Jetson OFF a sent `AUTOMAT` correctly never changes the FC (verified).
+   **Still needs owner + drone + Jetson ON:** re-measure heartbeat gaps + mode-tap→chip
+   delay under full load (dock MANUAL/AUTO needs the Jetson's `Md:` echo too); confirm the
+   lock lands on the FC sysId, not sys=10 (`Locked onto vehicle` / `Ignored HEARTBEAT` lines).
+   Diagnose from the **on-device log file** (§5), not logcat — release builds log only there.
 3. **Confirm the `Op:` responder** — same drone and same firmware build as when the Windows app
    worked? Custom FC firmware or Lua script reinstalled? Check the SiYI unit firmware.
 4. **RTSP H.264 decode** — the Media3 pipeline, restore and persistence all work offline and
@@ -504,6 +546,11 @@ Lower-risk cleanups, any time:
   `x25crc` over `frame[1:-2]` plus the `crc_extra` byte.
 - `MavlinkProtocol` CRC-mismatch warnings are **rate-limited** (one summary line per 10 s with a
   count). Noise windows yield 150+ failures/10 s — never log per-failure, it floods logcat.
+- **On-device logs** (§5): pull `.../files/logs/` **before** `adb uninstall` — the files are
+  app-private and die with the app. Release builds are **logcat-silent by design**; the file is
+  the release diagnostic channel. Redaction (MAC/RTSP creds) is **file-only** — raw values still
+  appear in `adb logcat` during live debugging. Never re-gate log calls with
+  `if (BuildConfig.DEBUG)` — trees decide the level (DEBUG+ file, verbose logcat-only).
 
 ---
 
@@ -524,7 +571,7 @@ Lower-risk cleanups, any time:
 
 ## 15. Git state
 
-- Branch `android-gcs-bootstrap-77e8a`, **43 commits ahead of `origin`** as of 2026-10-14
+- Branch `android-gcs-bootstrap-77e8a`, **46 commits ahead of `origin`** as of 2026-10-28
   (re-measure with `git log --oneline origin/android-gcs-bootstrap-77e8a..HEAD` — this count
   goes stale). Remote:
   `https://github.com/bluebloodms-rgb/ANDROID_APP.git` (pushing needs credentials).
