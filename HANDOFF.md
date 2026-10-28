@@ -49,7 +49,7 @@ JDK from GitHub Adoptium. `/tmp` is wiped on sandbox reset — `~/.gradle`, the 
 cd /home/mohammad/Desktop/ai-priject-folder/ANDROID_APP/android
 export JAVA_HOME=/home/mohammad/jdk17
 
-./gradlew :app:testDebugUnitTest        # 81 tests
+./gradlew :app:testDebugUnitTest        # 96 tests
 ./gradlew :app:assembleDebug            # → app/build/outputs/apk/debug/app-debug.apk   (~24 MB)
 ./gradlew :app:assembleRelease          # release-signed, R8 minified                     (~5.7 MB)
 ./gradlew :app:compileDebugKotlin --offline -q   # fast syntax check; exit 0 = OK
@@ -59,11 +59,14 @@ adb install -r app/build/outputs/apk/release/app-release.apk   # uninstall debug
 adb shell am start -n com.dronegcs.app/.MainActivity
 ```
 
-**Unit tests: 81 total, all green** (`MavlinkProtocolTest` 18, `CommandTest` 12,
-`PitchSyncStateTest` 10, `HeadingDecodeTest` 10, `FileLogTreeTest` 13, `FlightStateTest` 7,
-`PitchTapStepTest` 4, `SelectionStateTest` 3, `VideoCoordinateMapperTest` 3, `RealFrameTest` 1).
-Older docs said "44", "49", "68" — all stale. Coverage is **protocol + logging**: nothing covers
-`BluetoothSppService`, `MavlinkFlightRepository`, any ViewModel, or Compose UI
+**Unit tests: 96 total, all green** (`MavlinkProtocolTest` 18, `CommandTest` 12,
+`ZoomSyncStateTest` 13, `PitchSyncStateTest` 10, `HeadingDecodeTest` 10, `FileLogTreeTest` 13,
+`FlightStateTest` 7, `PitchTapStepTest` 4, `SelectionStateTest` 3, `VideoCoordinateMapperTest` 3,
+`SppWriteWorkerTest` 2, `RealFrameTest` 1).
+Older docs said "44", "49", "68", "81" — all stale. Coverage is **protocol + logging + zoom
+sync + the extracted SPP write loop**: `SppWriteWorkerTest` covers the write worker's
+error-survival and stall watchdog; `BluetoothSppService` itself (Service/Hilt machinery),
+`MavlinkFlightRepository`, any ViewModel, or Compose UI remain uncovered
 (`src/androidTest/` is empty). The heading field decoders in `MavlinkProtocol` ARE covered.
 
 **Release build:** R8 full-mode + resource shrinking are **ON** (`fd76ece`, 2026-10-14) with the
@@ -87,6 +90,13 @@ gates left at call sites (removed 2026-10-28) — level policy lives in the tree
   adb shell settings put system accelerometer_rotation 0
   adb shell settings put system user_rotation 0
   ```
+- **MK15 handheld GCS (primary live rig since 2026-10-28):** SiYI MK15, `adb` serial
+  `878007c5` (USB; a reboot may drop it off adb until re-plugged), Android 9, Qualcomm
+  `msm8953_64`. App renders 1920×1080 landscape (`wm size`: 1080x1920 physical),
+  `wm density` override 397. Runs the same `com.dronegcs.app` debug build (session header
+  prints `QUALCOMM MK15`). The screen **re-dozes within seconds** even with
+  `svc power stayon true` — see §5 "MK15 automation notes". Auto-connects to the drone
+  radio on launch.
 - **Drone FC:** Bluetooth name `SIYI-5902210770`, MAC `41:42:83:D2:50:E0`, ArduPilot.
   It is the **saved auto-connect device** in DataStore.
 - **FC over USB** for PC-side inspection: `/dev/ttyACM1` (use `tools/fc_verify.py`).
@@ -118,9 +128,29 @@ selected, BT chip center `(1561,148)` (label `DISCONNECT`/`CONNECT`) and RTSP ch
 captures). **Dump the XML before tapping either chip.**
 
 Connect flow from cold: tap the BT chip → sheet titled `Bluetooth Devices` → scroll the
-list → tap the device row. **Two SIYI units are in range:** `SIYI-5902216128`
-`41:42:E4:6E:8A:33` is ours; `SIYI-5902210770` `41:42:83:D2:50:E0` is a neighbour — do not
-tap the wrong one.
+list → tap the device row. The drone's radio is **`SIYI-5902210770`
+`41:42:83:D2:50:E0`** — it is the **saved auto-connect device** (§4) and is verified in
+the 2026-10-28 MK15 logs carrying our drone's full telemetry + tracking echoes.
+An older note here claimed `SIYI-5902216128` `41:42:E4:6E:8A:33` was ours and 0770 a
+neighbour — **superseded, do not rely on it** (§4 and the logs both say 0770).
+
+### MK15 automation notes (added 2026-10-28)
+
+- The screen re-dozes seconds after wake even with `svc power stayon true`. Before any
+  capture: `adb shell "settings put system screen_off_timeout 1800000; svc power stayon
+  true; input keyevent 224"`. The lockscreen is disabled (`locksettings get-disabled` →
+  `true`), so WAKEUP lands straight in the app.
+- `uiautomator dump` **fails with `ERROR: could not get idle state`** while the app
+  renders (RTSP/Compose never idle) and then contains only `systemui` nodes. Diagnose UI
+  with `adb exec-out screencap -p > s.png` + pixel/crop analysis instead (pill/dock are
+  findable by their amber/green borders).
+- Landscape 1920×1080. Zoom pill (right edge, vertically centred), measured on-device:
+  **zoom-out (1666,606)**, zoom-in (1666,464), reset (1666,676), `N.NX` label (1666,536)
+  — re-derive from a screenshot if the layout changes.
+- Multi-taps inside one `adb shell` (`input tap …; sleep 0.3; …`) land ~0.5–1 s apart
+  (each `input` spawn costs time) — fine for zoom steps, too slow for double-tap tests.
+- `adb shell "wc -l < FILE"` returns a **CR-terminated** number — `tr -d '\r'` before
+  arithmetic, or a `sed -n "$((B+1)),\$p"` range silently breaks (one did, 2026-10-28).
 
 ### On-device log files (added 2026-10-28)
 
@@ -193,7 +223,13 @@ ui/components/controls/LogViewerDialog.kt   on-phone log reader: file dropdown (
                                          the bottom, REFRESH — the no-PC path (§5)
 ui/components/video/VideoSurface.kt      CameraX preview OR Media3 PlayerView (RTSP)
 viewmodel/ConnectionViewModel.kt         connect/disconnect/reconnect, send* wrappers
-data/bluetooth/BluetoothSppService.kt    foreground service, RFCOMM socket, read loop + write worker
+data/bluetooth/BluetoothSppService.kt    foreground service, RFCOMM socket, read loop;
+                                         handleDisconnect() publishes Disconnected BEFORE
+                                         closing (a wedged socket close must not suppress
+                                         state — §9c), then closes async on a daemon thread
+data/bluetooth/SppWriteWorker.kt         THE single write loop + 5 s stall watchdog (§9c):
+                                         never exits on a write error, parks while
+                                         disconnected, resumes on reconnect
 data/logging/FileLogTree.kt              Timber tree -> gcs.log (+ .1..4 rotation): DEBUG+ level
                                          policy, MAC/RTSP redaction, 200-line ring, crash dumps
 data/logging/CrashLogger.kt              uncaught-exception handler -> crash-*.txt (§5)
@@ -205,6 +241,10 @@ domain/model/Command.kt                  the STATUSTEXT command protocol
 domain/model/FlightState.kt              immutable telemetry state + fcModeName mapping
 domain/model/PitchSyncState.kt           optimistic pitch gate (pending vs lagged echo) +
                                          MIN_PITCH/MAX_PITCH hard clip (-90..90)
+domain/model/ZoomSyncState.kt            zoom twin of PitchSyncState: skips unchanged sends
+                                         (no `Zoom:1.0` spam at the floor), 2 s echo grace,
+                                         `droneHolds`=true → pill AUTO hint when the drone
+                                         re-asserts its own zoom during tracking (§7)
 data/video/RtspVideoRepository.kt        Media3/ExoPlayer RTSP with catch-up watchdog
 ui/theme/UiScale.kt                       LocalUiScale + Dp.scaled() for cross-device sizing
 ```
@@ -246,8 +286,21 @@ not an ACK of our command), so the display is gated by `PitchSyncState`
 matching echo confirms it; lagged echoes are ignored meanwhile; a 5 s timeout accepts the
 last echo as truth if the command never applies. Without the gate a lagged echo snaps the
 slider back a step and the 1° throttle then swallows the *next* tap ("press does nothing") —
-seen live 2026-10-08: `TX Pitch:39, TX Pitch:36, rx Pitch:39`. Zoom has the same latent
-echo-lag but is NOT gated (display-only flicker, taps still send).
+seen live 2026-10-08: `TX Pitch:39, TX Pitch:36, rx Pitch:39`. Zoom is gated the same way by
+`ZoomSyncState` (2 s grace — see the zoom-lock note below).
+
+**Zoom-lock while tracking — vehicle behaviour, not an app bug (measured 2026-10-28, MK15):**
+during `Op:2` the Jetson's auto-zoom owns the camera and re-asserts its own value over the
+operator's commands, in two shapes: (a) it echoes our value briefly, then snaps back —
+`Zoom:2.0` sent 15:05:06 → echo `Zoom:2` confirmed 15:05:07 → **echo yanked back to
+`Zoom:3` 15:05:08**; and a `Zoom:2→7` ladder echoed `6→3.5→3→5.5→5→3` clamped mid-travel;
+(b) it never echoes our value at all — `Zoom:2.0` sent 15:10:56 with every echo holding
+`Zoom:3` (pending never confirmed). Floor presses used to re-send `Zoom:1.0` with every
+tap (duplicate frames at 14:06:19–21); `ZoomSyncState` now skips unchanged sends, holds the
+press optimistically for 2 s, then accepts the drone value and lights the pill's **AUTO**
+hint (`droneHolds`) whenever a post-press echo differs from the last request — covering
+both shapes (idle-echo drift sets the hint too, post-confirm re-assert included). The deep
+fix is Jetson-side: respect operator zoom during tracking, or document the lock; §11 item 7.
 
 **Pitch is hard-clipped to −90…90 everywhere** (user requirement: never higher, never lower).
 `MIN_PITCH`/`MAX_PITCH` are top-level consts in `PitchSyncState.kt` (domain) — `PitchSlider`
@@ -265,8 +318,9 @@ disable at the limits (`pitch < MAX_PITCH` / `pitch > MIN_PITCH`).
 arm and fly the vehicle. Leave it dead unless the user explicitly asks. It also carries the
 **XML-order payload landmine** (see field-order bullet below) — fix that before ever enabling it.
 
-**On connect the app also transmits two link frames** (since 2026-10-07, see §9):
-`REQUEST_DATA_STREAM` (msgId 66, broadcast 0/0, ALL streams @ 4 Hz, sent 3× over ~1.4 s) then
+**On connect the app also transmits two link frames** (since 2026-10-07, see §9b:
+`REQUEST_DATA_STREAM` (msgId 66, broadcast 0/0, ALL streams @ **1 Hz**, sent **2×** ~0.7 s
+apart — was 3× @ 4 Hz, which congested the shared half-duplex radio) then
 `HEARTBEAT` (msgId 0, GCS type 6 / autopilot 8 / ACTIVE) at 1 Hz while the link is Connected.
 Neither is a command and neither can move the vehicle.
 
@@ -339,15 +393,21 @@ success, so the app logged "Sent STATUSTEXT" — but no coroutine ever consumed 
 **no bytes were written to the socket**. RX worked; TX was silently dead. No amount of MAVLink
 identity work could have fixed it.
 
-**Current invariant (since 2026-10-07): exactly ONE write worker exists.** It is started in
-`BluetoothSppService.onCreate()` (`:76`) and must **outlive disconnects**:
+**Current invariant (since 2026-10-07, hardened 2026-10-28): exactly ONE write worker
+exists.** `BluetoothSppService.onCreate()` (`:73`) builds `SppWriteWorker`
+(`data/bluetooth/SppWriteWorker.kt`) and must **outlive disconnects**:
 
-- Do **NOT** re-add `startWriteWorker()` in `connect()` — a second worker on the same channel
+- Do **NOT** re-add a worker in `connect()` — a second worker on the same channel
   duplicated every TX frame and only one of them was ever cancelled. `connect()` starts only
-  `startReadLoop()` (`:144`), once per connection.
-- Do **NOT** cancel `writeJob` in `disconnectInternal()` (`:237`) — with a single worker that
-  kills TX for the rest of the process lifetime. The worker loop self-parks across
-  disconnects (`if (!isConnected) continue`) and resumes on the next connection.
+  `startReadLoop()` (`:141`), once per connection.
+- Do **NOT** cancel or rebuild the write worker on disconnect: the service keeps no
+  reference to `SppWriteWorker.job` — nothing can cancel it. disconnectInternal()
+  (`:251`) only tears down the socket; the loop self-parks across disconnects
+  (`if (!isConnected) continue`) and resumes on the next connection.
+- Do **NOT** re-add `break`/`return` on a write `IOException` — that was the 2026-10-28
+  regression (§9c): the first `Broken pipe` ended the loop and TX stayed silently dead for
+  the rest of the process. Errors go to `onWriteError` (which publishes Disconnected);
+  the loop keeps consuming.
 
 Proven end-to-end on the FC wire (2026-09-01): phone sent `START:TRUE` and
 `STATUSTEXT sev=6 src sys255/comp190: START:TRUE` appeared on a USB capture of the FC. That
@@ -385,6 +445,50 @@ single surviving write worker passes the whole cycle; no FATALs; 49/49 tests gre
 **un-primed** link: power-cycle the radio/drone, open the app FIRST (no Mission Planner),
 chips must fill; repeat disconnect/reconnect; then confirm MP still works alone. Fallback if
 it fails: capture MP's first seconds on the link and diff its TX.
+
+### 9c. TX dead after a radio drop (fixed 2026-10-28)
+
+**Incident (MK15, `gcs.log`, 2026-10-28 13:30–13:57):** CANCEL at 13:30:54 was honoured
+(echo `Op:1`→`Op:0`). 2.4 min later the BT socket died — read
+`IOException: bt socket closed, read return: -1` (`BluetoothSppService.kt:190`) and write
+`IOException: Broken pipe` (`:218`), 17 ms apart. Then: **no `Disconnected` state was ever
+published, auto-reconnect never fired, the write worker died, and the whole process hung**
+(log silent for 24 min; the user restarted the app at 13:57:39, new session header). The UI
+kept showing Connected while nothing could be transmitted — reported as "after CANCEL the
+app couldn't send any commands" (its RX side had already stopped too; the user's separate
+TX-dead-with-RX-alive observation matches defect 3).
+
+**Three defects:**
+1. **State published after a close that can hang.** `handleDisconnect()` ran
+   `closeSocket()` **before** `publishState()`. A wedged `BluetoothSocket.close()`
+   (Android 9 + SiYI stack) blocked the read worker forever before the state ever
+   published, so `ConnectionViewModel.observeConnectionState` never saw Disconnected and
+   `scheduleAutoReconnect` never ran.
+2. **`break` in the write worker's `catch`.** The first write `IOException` ended the loop
+   — killing the single worker (§9a invariant) for the rest of the process. After that,
+   every `trySend` still "succeeded" into the UNLIMITED `link.outgoing` channel, frames
+   piled up unconsumed, and TX was silently dead even across working reconnects.
+3. **No detection for a write that blocks forever without throwing** (half-dead radio:
+   accepts the socket, streams RX, never drains TX).
+
+**Fixes (2026-10-28):**
+- `handleDisconnect()` publishes `Disconnected` **first**, then nulls the socket field and
+  closes the **captured** socket on a daemon thread (`closeAsync`) — a hung close can no
+  longer suppress state publication, block `onDestroy`, or race a reconnect's fresh socket.
+  `disconnectInternal()` got the same treatment.
+- The write loop moved to `data/bluetooth/SppWriteWorker.kt` with no exit on error:
+  exceptions feed `onWriteError`, the loop parks on `!isConnected` and resumes on
+  reconnect. `SppWriteWorkerTest` proves error survival + post-reconnect delivery, and no
+  duplicate loops (worker owned by the test scope, cancelled in `finally`).
+- **5 s stall watchdog** inside `SppWriteWorker` (`WRITE_STALL_LIMIT_MS`, sampled every 1 s:
+  `WRITE_STALL_CHECK_MS`): a write blocked past the limit fires `onStalled` exactly once →
+  `handleDisconnect("Write stalled (radio not draining)")` → publish → async close turns
+  the blocked write into an IOException → normal auto-reconnect. Test: fires once per stall.
+
+**Verified live (2026-10-28, MK15 15:0x–15:11, new build installed mid-session):** restart
+auto-connect → Connected in ~5 s; 3 zoom presses produced a clean 2 sends (no floor spam);
+no `Write error`/`Read error` in the new session; rotation of the previous session's 4 MB
+`gcs.log` confirmed the §5 rotation cap works.
 
 ---
 
@@ -449,6 +553,10 @@ first confirming the responder exists on the vehicle.
    needs credentials.
 6. Optional / user-driven: send PID values with START (currently display-only); landscape tuning;
    night colours; haptics on ARM/TAKEOFF confirm; restore anything lost with the Settings screen.
+7. **Jetson-side zoom lock (§7):** during tracking the vehicle re-asserts its own zoom over
+   the operator's (measured 2026-10-28). App-side UX is done (optimistic press + AUTO hint),
+   but decide with the Jetson owner whether the tracker should *respect* operator zoom
+   during `Op:2` instead of clamping; the app cannot do this for it.
 
 ### 11a. RTSP latency budget (all in `data/video/RtspVideoRepository.kt`)
 
@@ -564,6 +672,10 @@ Lower-risk cleanups, any time:
   the release diagnostic channel. Redaction (MAC/RTSP creds) is **file-only** — raw values still
   appear in `adb logcat` during live debugging. Never re-gate log calls with
   `if (BuildConfig.DEBUG)` — trees decide the level (DEBUG+ file, verbose logcat-only).
+- **MK15 rig (§5)**: the screen re-dozes seconds after wake (`svc power stayon true` alone is
+  not enough — also raise `screen_off_timeout`); `uiautomator dump` fails with
+  `could not get idle state` while the app runs — use `screencap` + pixel analysis; and
+  adb's `wc -l` output carries a trailing `\r` (strip before arithmetic).
 
 ---
 
@@ -584,7 +696,8 @@ Lower-risk cleanups, any time:
 
 ## 15. Git state
 
-- Branch `android-gcs-bootstrap-77e8a`, **48 commits ahead of `origin`** as of 2026-10-28
+- Branch `android-gcs-bootstrap-77e8a`, **52 commits ahead of `origin`** as of 2026-10-28
+  ~16:00 — SPP TX robustness (§9c) + zoom sync (§7) + MK15/live-test docs
   (re-measure with `git log --oneline origin/android-gcs-bootstrap-77e8a..HEAD` — this count
   goes stale). Remote:
   `https://github.com/bluebloodms-rgb/ANDROID_APP.git` (pushing needs credentials).
