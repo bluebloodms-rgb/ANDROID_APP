@@ -6,7 +6,6 @@ import com.dronegcs.app.data.logging.CrashLogger
 import com.dronegcs.app.data.logging.FileLogTree
 import dagger.hilt.android.HiltAndroidApp
 import timber.log.Timber
-import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -17,10 +16,10 @@ class DroneGCSApplication : Application() {
         super.onCreate()
 
         // On-device log file: planted in DEBUG AND RELEASE so field problems
-        // are reviewable later via `adb pull .../files/logs/` (HANDOFF
-        // §"On-device log files"). Level policy (DEBUG+) lives in the tree.
-        val logDir = getExternalFilesDir("logs") ?: File(filesDir, "logs")
-        val fileTree = FileLogTree(logDir).apply { sessionId = newSessionId() }
+        // are reviewable later — in-app (control panel → LOG) or via
+        // `adb pull .../files/logs/` (HANDOFF §"On-device log files").
+        // Level policy (DEBUG+) lives in the tree.
+        val fileTree = FileLogTree(FileLogTree.logDirectory(this)).apply { sessionId = newSessionId() }
         Timber.plant(fileTree)
 
         // Live adb workflow unchanged: logcat mirror only in debug builds.

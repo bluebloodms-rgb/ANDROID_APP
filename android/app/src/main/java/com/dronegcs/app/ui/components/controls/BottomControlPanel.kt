@@ -96,7 +96,7 @@ class PidFieldsState {
  *   Row 1: PID inputs YAW1 (y1,d1,l1) + YAW2 (y2,d2,l2) + ROLL (r,dr,lr)
  *   Row 2: PID inputs THRUST (t,dt,lt) + SERVO (s,ds,ls)
  *   Row 3: Speed dropdown (12/19/22) + Target dropdown (Person/Car/Balloon/UAV, with icons)
- *          + MARK (manual bookmark into the on-device log file)
+ *          + MARK (manual bookmark into the on-device log file) + LOG (read the log on-phone)
  *
  * START/CANCEL/MANUAL/AUTO live in the always-visible ControlDock (no duplicates here),
  * and the panel is scrollable + never clipped: it slides in above the dock on the main screen.
@@ -116,6 +116,7 @@ fun BottomControlPanel(
     fun set(key: String, v: String) { pidFields.values[key] = v }
 
     val initialized = flightState.initialized
+    var showLogViewer by remember { mutableStateOf(false) }
 
     Surface(
         modifier = modifier,
@@ -189,8 +190,26 @@ fun BottomControlPanel(
                 // Manual log bookmark: writes === MARK #n === into gcs.log so
                 // a long file can be jumped to the moment a problem was seen.
                 MarkButton()
+                // Read the on-device log WITHOUT a PC (owner requirement).
+                OutlinedButton(
+                    onClick = { showLogViewer = true },
+                    modifier = Modifier.height(38.dp),
+                    shape = ChamferShape(6.dp)
+                ) {
+                    Text(
+                        text = "LOG",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp,
+                        color = AvionicsAmber
+                    )
+                }
             }
         }
+    }
+
+    if (showLogViewer) {
+        LogViewerDialog(onDismiss = { showLogViewer = false })
     }
 }
 

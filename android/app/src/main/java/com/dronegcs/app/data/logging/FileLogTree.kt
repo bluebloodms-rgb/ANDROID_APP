@@ -230,5 +230,9 @@ class FileLogTree(
     companion object {
         const val LOG_NAME = "gcs.log"
         const val MAX_CRASH_FILES = 5
+
+        /** Single source of truth for where logs live (plant + in-app viewer). */
+        fun logDirectory(context: android.content.Context): File =
+            context.getExternalFilesDir("logs") ?: File(context.filesDir, "logs")
     }
 }
