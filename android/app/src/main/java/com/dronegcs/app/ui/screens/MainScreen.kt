@@ -82,6 +82,7 @@ import com.dronegcs.app.ui.theme.UiScaleContainer
 import com.dronegcs.app.ui.theme.scaled
 import com.dronegcs.app.domain.model.ConnectionUiState
 import com.dronegcs.app.domain.model.PitchSyncState
+import com.dronegcs.app.domain.model.ZoomSyncState
 import com.dronegcs.app.domain.model.SelectionState
 import com.dronegcs.app.domain.model.VideoSource
 import com.dronegcs.app.ui.components.controls.BottomControlPanel
@@ -192,8 +193,21 @@ fun MainScreen(
     }
 
     // ---------- Local control state ----------
-    var zoomValue by remember { mutableStateOf(flightState.zoom ?: 1f) }
-    LaunchedEffect(flightState.zoom) { flightState.zoom?.let { zoomValue = it } }
+    // Optimistic zoom display (zoom twin of PitchSyncState below): the drone's
+    // Zoom: echo lags our sends and, while tracking, its auto-zoom outright
+    // rejects ours — a raw "display = echo" snapped the pill back to the
+    // drone's value right after a press ("zoom-out returns to its initial
+    // state, under its own control"). ZoomSyncState holds the press until a
+    // matching echo confirms it; on timeout it accepts the drone's value and
+    // raises droneHolds so the pill can say the drone owns the camera now.
+    val zoomSync = remember { ZoomSyncState(flightState.zoom ?: 1f) }
+    LaunchedEffect(flightState.zoom) { flightState.zoom?.let { zoomSync.onEcho(it) } }
+    LaunchedEffect(zoomSync.pending) {
+        val z = zoomSync.pending ?: return@LaunchedEffect
+        delay(2000)
+        zoomSync.onPendingTimeout(z)
+    }
+    LaunchedEffect(flightState.op) { zoomSync.onTrackingChanged(flightState.op == 2) }
 
     // Mobile-first collapsible panels
     var showPitchPanel by remember { mutableStateOf(false) }
@@ -246,15 +260,17 @@ fun MainScreen(
     }
 
     fun changeZoom(delta: Float) {
-        zoomValue = (zoomValue + delta).coerceIn(1f, 10f)
-        cameraViewModel.setCameraZoom(zoomValue)   // zooms the local phone-camera preview
-        connectionViewModel.sendZoom(zoomValue)    // drone camera zoom over MAVLink
+        // Skips presses that don't move the value (zoom-out at the 1.0 floor):
+        // the old code re-sent Zoom:1.0 on every floor press.
+        if (!zoomSync.localChange(delta)) return
+        cameraViewModel.setCameraZoom(zoomSync.display) // zooms the local phone-camera preview
+        connectionViewModel.sendZoom(zoomSync.display)  // drone camera zoom over MAVLink
     }
 
     fun resetZoom() {
-        zoomValue = 1f
-        cameraViewModel.setCameraZoom(1f)
-        connectionViewModel.sendZoom(1f)
+        if (!zoomSync.localReset()) return
+        cameraViewModel.setCameraZoom(zoomSync.display)
+        connectionViewModel.sendZoom(zoomSync.display)
     }
 
     // [isRamping] is true while the operator is holding an arrow button. The ramp
@@ -374,7 +390,7 @@ fun MainScreen(
                 pitch = pitchSync.display,
                 onPitchChange = { value, isRamping -> onPitchSliderChange(value, isRamping) },
                 enabled = true,  // offline-safe: sends are no-ops without a link
-                zoom = zoomValue // tap step scales with zoom (pitchTapStepDeg)
+                zoom = zoomSync.display // tap step scales with zoom (pitchTapStepDeg)
             )
         }
 
@@ -409,7 +425,10 @@ fun MainScreen(
             // disconnected: in phone-camera mode the local preview zooms too,
             // and the Zoom:x.x command is queued for the drone.
             ZoomPill(
-                zoom = zoomValue,
+                zoom = zoomSync.display,
+                // While tracking, a rejected press means the Jetson's own
+                // auto-zoom owns the camera — pill shows the AUTO hint.
+                droneHolds = zoomSync.droneHolds,
                 enabled = true,
                 onZoomIn = { changeZoom(1f) },
                 onZoomOut = { changeZoom(-1f) },

@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.sp
 fun ZoomPill(
     modifier: Modifier = Modifier,
     zoom: Float,
+    droneHolds: Boolean = false,
     enabled: Boolean = true,
     onZoomIn: () -> Unit,
     onZoomOut: () -> Unit,
@@ -60,10 +61,20 @@ fun ZoomPill(
             Text(
                 text = "%.1fX".format(zoom),
                 style = MaterialTheme.typography.labelSmall,
-                color = AvionicsAmber,
+                // Dim while the drone's own auto-zoom owns the camera: the
+                // operator's presses are being overridden, not ignored.
+                color = if (droneHolds) PhosphorGreenDim else AvionicsAmber,
                 fontWeight = FontWeight.Bold,
                 fontSize = 11.sp
             )
+            if (droneHolds) {
+                Text(
+                    text = "AUTO",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = PhosphorGreenDim,
+                    fontSize = 8.sp
+                )
+            }
             PillIcon(Icons.Default.Remove, "Zoom out", onZoomOut, enabled && zoom > 1f)
             PillIcon(Icons.Default.Refresh, "Zoom reset", onReset, enabled)
         }
