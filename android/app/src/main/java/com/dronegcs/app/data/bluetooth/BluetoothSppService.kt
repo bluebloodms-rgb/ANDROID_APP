@@ -26,16 +26,14 @@ import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 import java.io.IOException
 import java.util.UUID
+import kotlin.concurrent.thread
 
 /**
  * Foreground Service for Bluetooth SPP (RFCOMM) communication
@@ -51,7 +49,6 @@ class BluetoothSppService : Service() {
     // Coroutine scope for service operations
     private var serviceScope: CoroutineScope = CoroutineScope(Dispatchers.IO)
     private var readJob: Job? = null
-    private var writeJob: Job? = null
     private var connectJob: Job? = null
 
     // Bluetooth objects
@@ -211,48 +208,76 @@ class BluetoothSppService : Service() {
     }
 
     private fun startWriteWorker() {
-        writeJob = serviceScope.launch(Dispatchers.IO) {
-            for (bytes in link.outgoing) {
-                if (!isConnected) continue
-                try {
-                    bluetoothSocket?.outputStream?.write(bytes)
-                    bluetoothSocket?.outputStream?.flush()
-                } catch (e: IOException) {
-                    Timber.e(e, "Write error")
-                    handleDisconnect("Write error: ${e.message}")
-                    break
+        // The worker owns the §9a invariant: one instance, started once in
+        // onCreate(), never cancelled, survives write errors and reconnects.
+        SppWriteWorker(
+            outgoing = link.outgoing,
+            isConnected = { isConnected },
+            write = { bytes ->
+                bluetoothSocket?.outputStream?.let { out ->
+                    out.write(bytes)
+                    out.flush()
                 }
-            }
-        }
+            },
+            onWriteError = { e ->
+                Timber.e(e, "Write error")
+                handleDisconnect("Write error: ${e.message}")
+            },
+            onStalled = {
+                Timber.w("Write stalled past limit — closing link to force reconnect")
+                handleDisconnect("Write stalled (radio not draining)")
+            },
+            scope = serviceScope,
+        )
     }
 
     private fun handleDisconnect(reason: String) {
         if (!isConnected) return
         isConnected = false
-        closeSocket()
+        // Publish BEFORE closing: BluetoothSocket.close() can block on a wedged
+        // stack (observed on the MK15, Android 9 — both loops errored at
+        // 13:33:17 and the Disconnected state never got published, so
+        // auto-reconnect never fired and the UI stayed "Connected" while TX
+        // was dead). State first, always; the close runs off-thread and only
+        // touches the socket captured here, so a slow close can also never
+        // race a reconnect's fresh socket.
         link.publishState(ConnectionState.Disconnected(reason))
         updateNotification()
+        val stale = bluetoothSocket
+        bluetoothSocket = null
+        closeAsync(stale)
     }
 
     private fun disconnectInternal() {
         isConnected = false
         connectJob?.cancel()
         readJob?.cancel()
-        // Deliberately NOT cancelling writeJob: the single write worker started
-        // in onCreate() must outlive disconnects (it drops frames while
+        // Deliberately NOT touching the write worker: the single SppWriteWorker
+        // started in onCreate() must outlive disconnects (it drops frames while
         // !isConnected and picks them up again on the next connection).
-        closeSocket()
+        val stale = bluetoothSocket
+        bluetoothSocket = null
+        closeAsync(stale)
         bluetoothDevice = null
     }
 
-    private fun closeSocket() {
-        bluetoothSocket?.let {
-            try {
-                it.close()
-            } catch (e: IOException) {
-                Timber.w(e, "Error closing socket")
-            }
+    /** Close off-thread: a hung close must never block state publication or onDestroy. */
+    private fun closeAsync(sock: BluetoothSocket?) {
+        thread(start = true, isDaemon = true, name = "spp-close") { closeQuietly(sock) }
+    }
+
+    private fun closeQuietly(sock: BluetoothSocket?) {
+        sock ?: return
+        try {
+            sock.close()
+        } catch (e: IOException) {
+            Timber.w(e, "Error closing socket")
         }
+    }
+
+    /** Sync close — only for fresh sockets on the connect-failure path. */
+    private fun closeSocket() {
+        closeQuietly(bluetoothSocket)
         bluetoothSocket = null
     }
 
