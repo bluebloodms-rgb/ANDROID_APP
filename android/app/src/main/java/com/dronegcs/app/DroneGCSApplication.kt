@@ -30,8 +30,9 @@ class DroneGCSApplication : Application() {
         CrashLogger.install(fileTree)
 
         Timber.i(
-            "======== DroneGCS %s (%d) %s | %s %s | Android %s | session %s ========",
+            "======== DroneGCS %s (%d) %s [%s] | %s %s | Android %s | session %s ========",
             BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, BuildConfig.BUILD_TYPE,
+            BuildConfig.GIT_SHA,
             Build.MANUFACTURER, Build.MODEL, Build.VERSION.RELEASE, fileTree.sessionId
         )
     }

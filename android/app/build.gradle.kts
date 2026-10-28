@@ -16,8 +16,32 @@ android {
         applicationId = "com.dronegcs.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        // Version convention (HANDOFF §3): bump versionCode on EVERY build that
+        // gets installed, and versionName per work batch (patch = fixes only,
+        // minor = features/deps/toolchain). The session log header prints both
+        // plus GIT_SHA, so any two devices/logs can be compared build-for-build.
+        versionCode = 2
+        versionName = "1.1.0"
+
+        // Short git hash of the nested ANDROID_APP repo at build time — two
+        // installs of the same versionName are distinguishable in gcs.log.
+        val gitSha: String = runCatching {
+            val proc = ProcessBuilder("git", "rev-parse", "--short=7", "HEAD")
+                .directory(rootProject.projectDir.parentFile)
+                .start()
+            val buffer = ByteArray(64)
+            var n = 0
+            val ins = proc.inputStream
+            while (n < buffer.size) {
+                val r = ins.read(buffer, n, buffer.size - n)
+                if (r < 0) break
+                n += r
+            }
+            ins.close()
+            proc.waitFor()
+            String(buffer, 0, n).trim()
+        }.getOrNull()?.takeIf { it.matches(Regex("[0-9a-f]{7}")) } ?: "nogit"
+        buildConfigField("String", "GIT_SHA", "\"$gitSha\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
