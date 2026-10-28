@@ -49,7 +49,7 @@ JDK from GitHub Adoptium. `/tmp` is wiped on sandbox reset — `~/.gradle`, the 
 cd /home/mohammad/Desktop/ai-priject-folder/ANDROID_APP/android
 export JAVA_HOME=/home/mohammad/jdk17
 
-./gradlew :app:testDebugUnitTest        # 96 tests
+./gradlew :app:testDebugUnitTest        # 110 tests
 ./gradlew :app:assembleDebug            # → app/build/outputs/apk/debug/app-debug.apk   (~24 MB)
 ./gradlew :app:assembleRelease          # release-signed, R8 minified                     (~5.7 MB)
 ./gradlew :app:compileDebugKotlin --offline -q   # fast syntax check; exit 0 = OK
@@ -59,15 +59,28 @@ adb install -r app/build/outputs/apk/release/app-release.apk   # uninstall debug
 adb shell am start -n com.dronegcs.app/.MainActivity
 ```
 
-**Unit tests: 96 total, all green** (`MavlinkProtocolTest` 18, `CommandTest` 12,
+**Version convention (2026-10-28, owner request "set version numbers so I can compare builds"):**
+- **Bump `versionCode` on EVERY build that gets installed**; `versionName` per work batch
+  (patch = fixes only, minor = features/deps/toolchain).
+- `BuildConfig.GIT_SHA` (short hash of this nested repo, `"nogit"` fallback) is baked at build
+  time via a `ProcessBuilder("git", "rev-parse")` call in `app/build.gradle.kts`.
+- `DroneGCSApplication` prints both in the session log header —
+  `DroneGCS 1.2.0 (3) debug [c9b4648] | QUALCOMM MK15 | Android 9 | session ...` — so any two
+  installs/logs can be compared build-for-build.
+- Current: **1.2.0 (3)** = toolchain batch (`c9b4648`); 1.1.0 (2) = P0 bug-fix batch; 1.0 = pre-convention.
+
+**Unit tests: 110 total, all green** (`MavlinkProtocolTest` 18, `CommandTest` 13,
 `ZoomSyncStateTest` 13, `PitchSyncStateTest` 10, `HeadingDecodeTest` 10, `FileLogTreeTest` 13,
-`FlightStateTest` 7, `PitchTapStepTest` 4, `SelectionStateTest` 3, `VideoCoordinateMapperTest` 3,
-`SppWriteWorkerTest` 2, `RealFrameTest` 1).
-Older docs said "44", "49", "68", "81" — all stale. Coverage is **protocol + logging + zoom
-sync + the extracted SPP write loop**: `SppWriteWorkerTest` covers the write worker's
-error-survival and stall watchdog; `BluetoothSppService` itself (Service/Hilt machinery),
-`MavlinkFlightRepository`, any ViewModel, or Compose UI remain uncovered
-(`src/androidTest/` is empty). The heading field decoders in `MavlinkProtocol` ARE covered.
+`FlightStateTest` 10, `PitchTapStepTest` 4, `SelectionStateTest` 3, `VideoCoordinateMapperTest` 3,
+`SppWriteWorkerTest` 2, `FrameBufferTest` 7, `BluetoothLinkTest` 3, `RealFrameTest` 1).
+Older docs said "44", "49", "68", "81", "96" — all stale. Coverage is **protocol + logging + zoom
+sync + the extracted SPP write loop + the RX parse pipeline + link-send semantics**:
+`SppWriteWorkerTest` covers the write worker's error-survival and stall watchdog;
+`FrameBufferTest`/`MavlinkProtocolTest` cover the zero-copy parse pipeline (§9d);
+`BluetoothLinkTest` pins "sendRaw = false while not Connected" (§9d);
+`BluetoothSppService` itself (Service/Hilt machinery), `MavlinkFlightRepository`, any ViewModel,
+or Compose UI remain uncovered (`src/androidTest/` is empty). The heading field decoders in
+`MavlinkProtocol` ARE covered.
 
 **Release build:** R8 full-mode + resource shrinking are **ON** (`fd76ece`, 2026-10-14) with the
 keep rules in `proguard-rules.pro`; signed from `android/app/release-keystore.jks` via
@@ -492,6 +505,73 @@ no `Write error`/`Read error` in the new session; rotation of the previous sessi
 
 ---
 
+### 9d. P0 bug-hunt batch (fixed 2026-10-28, versions 1.1.0 (2) + 1.2.0 (3); MK15 verification pending)
+
+Evidence base: full device-log mining of `gcs.log` + `gcs.log.1` (RTSP probe storm 9 probes /
+3.5 min at 12:52; the 13:33 link-death incident; ~14% of log lines were duplicate RX STATUSTEXT;
+CRC bursts are benign x1–x4). Commit-by-commit:
+
+1. **RFCOMM connect was unbounded and un-cancellable** (`fef65bc`). The 10 s
+   `withTimeoutOrNull` wrapped `createRfcommSocketToServiceRecord()` (instant) while the REAL
+   blocker — `socket.connect()` — had no timeout, and coroutine cancel cannot unblock it: a
+   wedged RFCOMM peer left "Connecting…" forever with a leaked blocked IO thread. Also
+   `connect()` was not re-entrant (overlapping connects raced on `bluetoothSocket`). Now:
+   connect() tears down in-flight/active first; a 10 s watchdog
+   (`CONNECT_TIMEOUT_MS`) `close()`s the socket — the only thing that unblocks connect() —
+   turning it into a normal IOException path ("Connect timed out (radio not accepting)"); a
+   superseded socket is discarded via `bluetoothSocket === socket` + `isActive` re-check.
+2. **RX parse was O(N²)** (`1524343`). Every 64-byte BT chunk copied the whole accumulated
+   buffer (`toByteArray()`), and every frame attempt copied the entire tail
+   (`copyOfRange(offset, size)`) only for the parser to re-scan STX from index 0. New
+   `data/mavlink/FrameBuffer.kt` + `MavlinkProtocol.parseFrameAt(buf, startIdx, endExclusive)`
+   parse in place; only the payload is copied. Public `parseMavlinkMessage` unchanged.
+   Garbage-flood flush (>4 KB tail) behaviour preserved.
+3. **Offline sends looked successful** (`cf789e6`). `sendRaw` returned
+   `trySend(...).isSuccess` on an UNLIMITED channel — never false — so the repository's
+   5-attempt retry was dead code and sends "succeeded" while disconnected (frames piled up
+   unconsumed). Now `sendRaw` is false unless Connected; `sendCommand` logs
+   `NOT sent (link not connected)`; `ConnectionViewModel.sendRejectedAt` lets the UI revert
+   the dock's "SENDING…" hint immediately.
+4. **RTSP auto-restore probe storm** (`eb2042e`). Every Activity recreation re-ran
+   restore → probe → 2 s TCP timeout → error (9 probes/3.5 min while the MK15 dozed/waked).
+   `RtspVideoRepository.playAuto()` now skips if the same host failed a probe within
+   `AUTO_RETRY_BACKOFF_MS` (5 min — matches the power-cycle workflow); manual `play()` clears
+   the backoff. `CameraViewModel.restoreSavedVideoSource` routes through `playAuto`; UI-driven
+   switches keep `play`.
+5. **Auto-reconnect gave up silently after one failed attempt** (`c4fce8c`). Two compounding
+   bugs: after a failure the service publishes Error so uiState was Error, but the retry loop
+   only fired on Idle → it broke out immediately; and the loop called `connect()`, which
+   cancelled its own job and reset `backoffIndex` → the ladder never advanced. Rewrite:
+   `connectInternal()` (no reset) for retries; loop fires on Idle OR Error; `backoffIndex`
+   survives job restarts; after the 1 s→30 s ladder it retries **every 60 s forever**
+   ("slow phase", logged) instead of dying. B5: the "first bonded device" fallback is gone —
+   retries only target `_connectedDevice ?: _lastAttemptedDevice`.
+6. **Chunked-STATUSTEXT buffer leaked across sessions** (`c32bcba`). Half-reassembled chunks
+   persisted across a reconnect (garbled first status line of the next session) and an
+   unterminated buffer grew forever. Now cleared on disconnect + capped at
+   `STATUSTEXT_CHUNK_MAX_CHARS` (1024). Same commit: `FlightState.updateFromMessage` keeps the
+   previous Zoom/Pitch/Can on unparsable values (was: null zoom/pitch, Can forced 0).
+7. **Screen dozed mid-session** (`0f7a0bf`). `MainScreen` sets
+   `FLAG_KEEP_SCREEN_ON` on the Activity window via `DisposableEffect` (cleared on dispose;
+   only holds while the window is visible).
+8. **Out-of-range zoom/pitch crashed the UI thread** (`5467638`). `require()` in
+   `Command.SetZoom/SetPitch` threw from Compose event handlers on slider rounding artifacts.
+   Construction no longer throws; `toStatustextString()` clamps to
+   `ZOOM_MIN/MAX` (1..10) / `PITCH_MIN/MAX` (-90..90).
+9. **Duplicate RX STATUSTEXT logging** (`c965ac8`): `processStatustext` re-logged what the
+   caller already logged at INFO (~14% of gcs.log was repeats).
+
+Also in this window: crash-file prune tie-break made deterministic (`aff6e19`),
+deps batch (`a7352bd`: media3 1.4.1, CameraX 1.4.2, LeakCanary 2.14 debug-only), toolchain
+batch (`c9b4648`: Kotlin 2.0.21 + AGP 8.5.2 + Gradle 8.9 + Compose plugin 2.0.21 + KSP
+2.0.21-1.0.27 + BOM 2024.09.03 + coroutines 1.8.1; Hilt stays 2.50). **All of this is
+built + unit-tested green but NOT yet verified on the MK15** (device unavailable);
+on the next test day install 1.2.0 (3) and verify: reconnect ladder/slow phase in the log,
+no RTSP probe storm after doze/wake, screen stays on, zoom/pitch sends clamp cleanly,
+`Crash-Prune`/parse behaviour unchanged on the wire.
+
+---
+
 ## 10. THE open blocker: vehicle-side, not an app bug
 
 **The FC does not act on `START:TRUE`, and no `Op:...` state reply ever arrives.** The app
@@ -696,11 +776,15 @@ Lower-risk cleanups, any time:
 
 ## 15. Git state
 
-- Branch `android-gcs-bootstrap-77e8a`, **52 commits ahead of `origin`** as of 2026-10-28
-  ~16:00 — SPP TX robustness (§9c) + zoom sync (§7) + MK15/live-test docs
+- Branch `android-gcs-bootstrap-77e8a`, **65 commits ahead of `origin`** as of 2026-10-28
+  ~17:30 — SPP TX robustness (§9c) + zoom sync (§7) + MK15/live-test docs + the 2026-10-28
+  P0 bug-hunt batch (§9d: 1.1.0 (2) fixes + 1.2.0 (3) deps/toolchain; session starts at
+  `43ff1cb`, latest `c9b4648`)
   (re-measure with `git log --oneline origin/android-gcs-bootstrap-77e8a..HEAD` — this count
   goes stale). Remote:
-  `https://github.com/bluebloodms-rgb/ANDROID_APP.git` (pushing needs credentials).
+  `https://github.com/bluebloodms-rgb/ANDROID_APP.git` (pushing needs credentials —
+  `gh auth login -h github.com` first, then ask before pushing).
 - `just_slider_pitch` is fully merged (35 commits behind, 0 ahead).
 - The parent directory tracks `ANDROID_APP` as a gitlink with **no `.gitmodules`** and has no
-  remote of its own — the nested repo is the real one.
+  remote of its own — the nested repo is the real one. The parent's gitlink is bumped after
+  HANDOFF updates (last bump in the parent repo).
