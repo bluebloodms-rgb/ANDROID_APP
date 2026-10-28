@@ -59,7 +59,7 @@ class CameraViewModel @Inject constructor(
     private val _defaultRtspUrl = MutableStateFlow("")
     val defaultRtspUrl = _defaultRtspUrl.asStateFlow()
 
-    fun setVideoSource(source: VideoSource) {
+    fun setVideoSource(source: VideoSource, fromRestore: Boolean = false) {
         // Clean up previous source
         when (_videoSource.value) {
             is VideoSource.PhoneCamera -> cameraXRepository.unbind()
@@ -78,7 +78,12 @@ class CameraViewModel @Inject constructor(
             is VideoSource.RtspStream -> {
                 _defaultRtspUrl.value = source.url
                 persistVideoSource(settingsRepository.VIDEO_SOURCE_RTSP, source.url, null)
-                rtspRepository.play(source.url)
+                // Operator pressing play/switching source = play() (bypasses the
+                // probe-failure backoff); automatic restore at app launch =
+                // playAuto() so a dead endpoint is not re-probed on every
+                // Activity recreation (nine probes/3.5 min on the MK15).
+                if (fromRestore) rtspRepository.playAuto(source.url)
+                else rtspRepository.play(source.url)
             }
             VideoSource.None -> {}
         }
@@ -97,7 +102,7 @@ class CameraViewModel @Inject constructor(
                     val url = settingsRepository.getRtspUrl()
                     if (!url.isNullOrBlank()) {
                         Timber.i("Restoring saved video source: RTSP $url")
-                        setVideoSource(VideoSource.RtspStream(url))
+                        setVideoSource(VideoSource.RtspStream(url), fromRestore = true)
                         return@launch
                     }
                     Timber.w("Saved video source is RTSP but URL is empty; falling back to camera")

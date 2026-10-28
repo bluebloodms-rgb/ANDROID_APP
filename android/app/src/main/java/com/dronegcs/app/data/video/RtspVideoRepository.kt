@@ -64,6 +64,12 @@ class RtspVideoRepository(
         const val RTSP_DEFAULT_PORT = 554
         // A host confirmed reachable this recently is not re-probed.
         const val REACHABLE_CACHE_MS = 30_000L
+        // After an auto-restore probe FAILED, do not re-probe the same host
+        // for this long. Without it, every Activity recreation re-ran the
+        // restore → probe → 2 s timeout → error cycle (MK15 2026-10-28: nine
+        // probes in 3.5 min while the screen dozed/waked). A manual play()
+        // always bypasses the backoff.
+        const val AUTO_RETRY_BACKOFF_MS = 5 * 60_000L
         // Live drift (ms) past which playback briefly speeds up to catch up.
         const val CATCH_UP_THRESHOLD_MS = 600L
         // Drift (ms) under which playback returns to normal speed.
@@ -96,6 +102,11 @@ class RtspVideoRepository(
     // URL requested via play() before the player/view was ready (e.g. when the
     // source is restored on app launch before the UI binds the PlayerView).
     private var pendingUrl: String? = null
+
+    // When the last reachability probe FAILED (0 = last probe succeeded or
+    // none yet). Backs the auto-restore backoff; manual play() clears it.
+    @Volatile
+    private var lastProbeFailAtMs = 0L
 
     // State
     private val _isPlaying = MutableStateFlow(false)
@@ -332,11 +343,13 @@ class RtspVideoRepository(
                 }
                 lastReachableHost = endpoint
                 lastReachableAtMs = System.currentTimeMillis()
+                lastProbeFailAtMs = 0L
                 Timber.d("RTSP endpoint reachable: $endpoint")
                 true
             } catch (e: IOException) {
                 // The usual case: no route to the drone's subnet, or SYNs dropped.
                 lastReachableHost = null
+                lastProbeFailAtMs = System.currentTimeMillis()
                 Timber.e(e, "RTSP connect failed: $endpoint")
                 _buffering.value = false
                 _isPlaying.value = false
@@ -386,8 +399,10 @@ class RtspVideoRepository(
 
     fun play(rtspUrl: String) {
         pendingUrl = rtspUrl
-        // Operator-initiated start: previous stall attempts don't count against it.
+        // Operator-initiated start: previous stall attempts don't count against
+        // it, and a recent auto-restore failure must not block the operator.
         stallRestarts = 0
+        lastProbeFailAtMs = 0L
         // A different URL means a different host: do not reuse the cached
         // reachability of the previous one.
         if (lastUrl != rtspUrl) lastReachableHost = null
@@ -404,6 +419,27 @@ class RtspVideoRepository(
                 _error.value = "Stream error: ${t.message ?: t.javaClass.simpleName}"
             }
         }
+    }
+
+    /**
+     * Auto-restore variant of [play] (saved video source on app launch).
+     * If the endpoint very recently failed a probe, do NOT retry yet — every
+     * Activity recreation used to re-run restore → probe → 2 s timeout →
+     * error, and the MK15's doze/wake cycle multiplied that into a probe
+     * storm (nine probes in 3.5 min). The video source is still switched, so
+     * the UI shows the last error; the operator can always press play, which
+     * clears the backoff.
+     */
+    fun playAuto(rtspUrl: String) {
+        val sinceFail = System.currentTimeMillis() - lastProbeFailAtMs
+        if (lastProbeFailAtMs > 0L && sinceFail < AUTO_RETRY_BACKOFF_MS) {
+            Timber.d(
+                "Auto-restore skipped: %s failed a probe %ds ago (backoff %ds) — use play to retry",
+                rtspUrl, sinceFail / 1000, AUTO_RETRY_BACKOFF_MS / 1000
+            )
+            return
+        }
+        play(rtspUrl)
     }
 
     fun pause() {
