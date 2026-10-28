@@ -367,7 +367,9 @@ class MavlinkFlightRepository(
     }
 
     private fun processStatustext(text: String) {
-        Timber.d("[RX STATUSTEXT] $text")
+        // The caller already logs "RX STATUSTEXT (sys=%d)" at INFO — the
+        // duplicate here doubled every status line on the wire-drunk device
+        // log (~14% of gcs.log lines were repeats) and made log mining noisier.
         _flightState.update { current ->
             current.updateFromMessage(text)
         }
