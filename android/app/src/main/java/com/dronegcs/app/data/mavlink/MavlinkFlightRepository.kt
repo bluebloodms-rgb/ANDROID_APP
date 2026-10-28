@@ -40,6 +40,12 @@ class MavlinkFlightRepository(
         // been silent for this long, so two live sources never fight over the
         // same chip. AHRS2 streams continuously; this is a dead-source fallback.
         const val HEADING_FALLBACK_STALE_MS = 2_000L
+
+        // Chunked-STATUSTEXT reassembly cap: 14 v2 fragments x 50 chars is the
+        // legit maximum (~700); anything longer means the final fragment is
+        // never coming and the buffer would grow (and delay every later text)
+        // forever.
+        const val STATUSTEXT_CHUNK_MAX_CHARS = 1024
     }
 
     @Volatile private var vehicleSysId: Int? = null
@@ -83,6 +89,11 @@ class MavlinkFlightRepository(
                     // the FC (its sysId/compId may change between sessions).
                     vehicleSysId = null
                     vehicleCompId = null
+                    // B7: drop any half-reassembled chunked STATUSTEXT. Without
+                    // this, fragments left over from the dead session glued
+                    // onto the first chunks of the next one and produced a
+                    // garbled status line.
+                    statustextChunkBuf.setLength(0)
                     // Stop the host TX loop; frames queued while the socket is
                     // down would be dropped by the write worker anyway.
                     gcsHeartbeatJob?.cancel()
@@ -287,12 +298,24 @@ class MavlinkFlightRepository(
                         fragment
                     } else {
                         statustextChunkBuf.append(fragment)
-                        if (chunkSeq == 0x0F) {
-                            val joined = statustextChunkBuf.toString()
-                            statustextChunkBuf.setLength(0)
-                            joined
-                        } else {
-                            null
+                        when {
+                            // Missing-final-fragment guard: without a cap, a
+                            // stream that keeps losing the last chunk grows the
+                            // buffer forever and prefixes every later text.
+                            statustextChunkBuf.length > STATUSTEXT_CHUNK_MAX_CHARS -> {
+                                Timber.w(
+                                    "Chunked STATUSTEXT buffer overflow (%d chars) — dropped",
+                                    statustextChunkBuf.length
+                                )
+                                statustextChunkBuf.setLength(0)
+                                null
+                            }
+                            chunkSeq == 0x0F -> {
+                                val joined = statustextChunkBuf.toString()
+                                statustextChunkBuf.setLength(0)
+                                joined
+                            }
+                            else -> null
                         }
                     }
                     if (full != null) {

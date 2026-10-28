@@ -82,9 +82,14 @@ data class FlightState(
                 "Md" -> newMd = v.toIntOrNull() ?: newMd
                 "Cls" -> newCls = v.toIntOrNull() ?: newCls
                 "Spd" -> newSpd = v.toFloatOrNull() ?: newSpd
-                "Zoom" -> newZoom = v.toFloatOrNull()
-                "Pitch" -> newPitch = v.toFloatOrNull()
-                "Can" -> newCan = v.toIntOrNull() ?: 0
+                // B8: an unparsable value keeps the previous one, like every
+                // other field above. The old code nulled Zoom/Pitch (UI → '--')
+                // and forced Can to 0 whenever a text arrived truncated or
+                // garbled (cf. the chunk-reassembly fix) — a live reading was
+                // erased by its own malformed echo.
+                "Zoom" -> newZoom = v.toFloatOrNull() ?: newZoom
+                "Pitch" -> newPitch = v.toFloatOrNull() ?: newPitch
+                "Can" -> newCan = v.toIntOrNull() ?: newCan
             }
         }
 
