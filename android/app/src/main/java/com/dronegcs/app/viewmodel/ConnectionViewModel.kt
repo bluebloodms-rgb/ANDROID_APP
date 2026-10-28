@@ -15,6 +15,7 @@ import com.dronegcs.app.domain.model.ConnectionUiState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
@@ -59,7 +60,19 @@ class ConnectionViewModel @Inject constructor(
     private var autoReconnectJob: kotlinx.coroutines.Job? = null
     private var isManualDisconnect = false
     private val backoffDelays = listOf(1000L, 2000L, 4000L, 8000L, 16000L, 30000L)
+
+    /**
+     * Index into [backoffDelays] for the exponential ladder. IMPORTANT: it
+     * must survive auto-reconnect retries (scheduleAutoReconnect cancels the
+     * JOB, not the index) and is reset only by user actions (connect /
+     * disconnect) and by a successful connection. The old code reset it
+     * inside connect() — which the retry loop itself calls — so every retry
+     * restarted the ladder at 1s.
+     */
     private var backoffIndex = 0
+
+    /** After the ladder is exhausted, keep trying at this cadence — forever, but visible in the log. */
+    private val slowRetryMs = 60_000L
 
     init {
         observeConnectionState()
@@ -207,42 +220,54 @@ class ConnectionViewModel @Inject constructor(
     }
 
     private fun scheduleAutoReconnect() {
-        cancelAutoReconnect()
+        // Cancel only the JOB — backoffIndex must survive across retries or
+        // the ladder never advances past its first step.
+        autoReconnectJob?.cancel()
+        autoReconnectJob = null
 
-        // Retry the device we last connected to (or just attempted); only fall
-        // back to the first bonded device if neither is known
-        val device = _connectedDevice.value
-            ?: _lastAttemptedDevice.value
-            ?: _availableDevices.value.firstOrNull()
-        device?.let {
-            autoReconnectJob = viewModelScope.launch {
-                var currentDelay = 0L
-                while (backoffIndex < backoffDelays.size) {
-                    currentDelay = backoffDelays[backoffIndex]
-                    Timber.d("Auto-reconnect attempt ${backoffIndex + 1} in ${currentDelay}ms to ${device.name}")
-                    delay(currentDelay)
+        // B5: retry only a device we actually connected to or attempted. The
+        // old "first bonded device" fallback could silently dial an unrelated
+        // paired device (phone, headphones) whenever the link dropped before
+        // any attempt succeeded.
+        val device = _connectedDevice.value ?: _lastAttemptedDevice.value
+        if (device == null) {
+            Timber.d("Auto-reconnect skipped: no previously connected/attempted device")
+            return
+        }
 
-                    // Check if still disconnected and auto-reconnect enabled
-                    val currentState = _uiState.value
-                    val autoReconnectEnabled = settingsRepository.autoReconnectEnabled.first()
+        autoReconnectJob = viewModelScope.launch {
+            while (isActive) {
+                val slowPhase = backoffIndex >= backoffDelays.size
+                val delayMs = if (slowPhase) slowRetryMs else backoffDelays[backoffIndex]
+                Timber.d(
+                    "Auto-reconnect to %s in %dms (attempt %d%s)",
+                    device.name ?: "?", delayMs, backoffIndex + 1,
+                    if (slowPhase) ", slow phase" else ""
+                )
+                delay(delayMs)
+                if (!isActive) return@launch
 
-                    if (currentState is ConnectionUiState.Idle && autoReconnectEnabled) {
-                        connect(device)
-                        // Wait to see if connection succeeds
-                        delay(5000)
-                        if (_uiState.value is ConnectionUiState.Connected) {
-                            break
-                        }
-                    } else {
-                        break
-                    }
-
-                    backoffIndex++
+                val enabled = settingsRepository.autoReconnectEnabled.first()
+                when {
+                    !enabled -> return@launch
+                    // Connected: the event handler already reset the backoff.
+                    _uiState.value is ConnectionUiState.Connected -> return@launch
+                    // An attempt is still in flight (e.g. B1 watchdog counting
+                    // down): wait for its outcome — its Error event reschedules us.
+                    _uiState.value is ConnectionUiState.Connecting -> continue
                 }
 
-                if (backoffIndex >= backoffDelays.size) {
-                    Timber.w("Auto-reconnect failed after all attempts")
-                }
+                // Idle or Error: both are "fire now". (The old loop required
+                // Idle here, but after a failed attempt uiState is Error — so
+                // it broke out and auto-reconnect died silently after the
+                // FIRST failed attempt.)
+                connectInternal(device)
+                backoffIndex++
+
+                // Normally the service's Error/Connected event reschedules (or
+                // cancels) this job well before this delay ends. It only
+                // matters if the service died without publishing anything.
+                delay(BluetoothSppService.CONNECT_TIMEOUT_MS + 2_000)
             }
         }
     }
@@ -253,9 +278,20 @@ class ConnectionViewModel @Inject constructor(
         backoffIndex = 0
     }
 
+    /** User-initiated connect: a fresh attempt resets the backoff ladder. */
     fun connect(device: BluetoothDevice) {
         isManualDisconnect = false
         cancelAutoReconnect()
+        connectInternal(device)
+    }
+
+    /**
+     * Fire the service for [device] without touching the auto-reconnect
+     * machinery. Used by the auto-retry loop itself: the old code called
+     * connect() from inside the loop, which cancelled the loop's own job and
+     * reset backoffIndex to 0 — so the ladder never advanced.
+     */
+    private fun connectInternal(device: BluetoothDevice) {
         _lastAttemptedDevice.value = device
         _uiState.value = ConnectionUiState.Connecting(device.name)
         val intent = android.content.Intent(context, BluetoothSppService::class.java).apply {
@@ -277,13 +313,14 @@ class ConnectionViewModel @Inject constructor(
     fun reconnect() {
         isManualDisconnect = false
         cancelAutoReconnect()
-        _connectedDevice.value?.let { device ->
-            connect(device)
-        } ?: run {
-            _availableDevices.value.firstOrNull()?.let { device ->
-                connect(device)
-            }
+        // B5: never guess. Without a known device the old code connected to
+        // the first bonded device — often an unrelated phone or headset.
+        val device = _connectedDevice.value ?: _lastAttemptedDevice.value
+        if (device == null) {
+            Timber.w("Reconnect skipped: no known device (connect from the device list instead)")
+            return
         }
+        connect(device)
     }
 
     private val _sendRejectedAt = MutableStateFlow(0L)
