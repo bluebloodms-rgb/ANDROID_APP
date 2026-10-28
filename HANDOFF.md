@@ -124,8 +124,15 @@ tap the wrong one.
 
 ### On-device log files (added 2026-10-28)
 
-The app writes a clean log file to local storage in **debug AND release** — no export UI,
-pull it whenever a problem needs diagnosing:
+Two ways to read the log — **neither needs the log to be exported first**:
+
+**1. On the phone (no PC — owner requirement):** control panel (dock chevron) → **LOG**.
+`LogViewerDialog` lists every file in the log dir (`gcs.log`, `gcs.log.1..4`,
+`crash-*.txt` — dropdown), shows the **tail (last 1 MB) with the newest lines at the
+bottom**, and REFRESH re-reads while the link is live. The 1 MB cap (~20-30 min dense
+logging) keeps the dialog snappy; older content is still on disk.
+
+**2. From a PC** (full files, grep, histograms):
 
 ```bash
 adb pull /sdcard/Android/data/com.dronegcs.app/files/logs/ ./gcs-logs
@@ -150,8 +157,11 @@ grep "HEARTBEAT: custom_mode" gcs-logs/gcs.log | ...   # mode/gap analysis (see 
 - **MARK button** (collapsible control panel, dock chevron): writes `=== MARK #n (manual) ===`
   + Toast, so a long file can be jumped to the moment a problem was spotted.
 - **Implementation:** `data/logging/FileLogTree.kt` (Timber tree), `CrashLogger.kt`,
-  `LogMarker.kt`; planted in `DroneGCSApplication`. Level policy lives in the trees — never
-  re-add `if (BuildConfig.DEBUG)` at call sites (that pattern was removed 2026-10-28).
+  `LogMarker.kt`; planted in `DroneGCSApplication`; viewer =
+  `ui/components/controls/LogViewerDialog.kt` (opened from the control-panel **LOG** button;
+  file reads on `Dispatchers.IO`, plain `Dialog` — no `scaled()`, dialogs sit outside the
+  `UiScaleContainer`). Level policy lives in the trees — never re-add
+  `if (BuildConfig.DEBUG)` at call sites (that pattern was removed 2026-10-28).
 - **Pull BEFORE `adb uninstall`** — logs are app-private and die with the app (same trap as the
   debug/release variant swap). Some OEM/Android builds block `adb shell` access to
   `Android/data/`; verified working on the G990E (Android 16, 2026-10-28).
@@ -177,7 +187,10 @@ ui/components/controls/ControlDock.kt    slim bottom dock: chevron | START | CAN
                                          state gets a 2dp border + bold + green/amber, the other
                                          fades; no echo yet = both faded)
 ui/components/controls/BottomControlPanel.kt  slide-up panel: PID rows, Speed/Target dropdowns,
-                                         MARK (manual bookmark into the on-device log, §5)
+                                         MARK (manual bookmark) + LOG (in-app log viewer, §5)
+ui/components/controls/LogViewerDialog.kt   on-phone log reader: file dropdown (gcs.log +
+                                         rotated + crash dumps), 1 MB tail, newest line at
+                                         the bottom, REFRESH — the no-PC path (§5)
 ui/components/video/VideoSurface.kt      CameraX preview OR Media3 PlayerView (RTSP)
 viewmodel/ConnectionViewModel.kt         connect/disconnect/reconnect, send* wrappers
 data/bluetooth/BluetoothSppService.kt    foreground service, RFCOMM socket, read loop + write worker
@@ -571,7 +584,7 @@ Lower-risk cleanups, any time:
 
 ## 15. Git state
 
-- Branch `android-gcs-bootstrap-77e8a`, **46 commits ahead of `origin`** as of 2026-10-28
+- Branch `android-gcs-bootstrap-77e8a`, **48 commits ahead of `origin`** as of 2026-10-28
   (re-measure with `git log --oneline origin/android-gcs-bootstrap-77e8a..HEAD` — this count
   goes stale). Remote:
   `https://github.com/bluebloodms-rgb/ANDROID_APP.git` (pushing needs credentials).
