@@ -63,14 +63,26 @@ class CommandTest {
     }
 
     @Test
-    fun `zoom out of range throws`() {
-        assertThrows(IllegalArgumentException::class.java) { Command.SetZoom(0.5f) }
-        assertThrows(IllegalArgumentException::class.java) { Command.SetZoom(11f) }
+    fun `zoom out of range clamps instead of throwing`() {
+        // B10 regression: require() used to crash the UI thread when a slider
+        // produced an off-range value; out-of-range now clamps on the wire.
+        assertEquals("Zoom:1.0", Command.SetZoom(0.5f).toStatustextString())
+        assertEquals("Zoom:10.0", Command.SetZoom(11f).toStatustextString())
+        // In-range values pass through untouched.
+        assertEquals("Zoom:2.5", Command.SetZoom(2.5f).toStatustextString())
     }
 
     @Test
-    fun `pitch out of range throws`() {
-        assertThrows(IllegalArgumentException::class.java) { Command.SetPitch(91f) }
-        assertThrows(IllegalArgumentException::class.java) { Command.SetPitch(-91f) }
+    fun `pitch out of range clamps instead of throwing`() {
+        assertEquals("Pitch:90.0", Command.SetPitch(91f).toStatustextString())
+        assertEquals("Pitch:-90.0", Command.SetPitch(-91f).toStatustextString())
+        assertEquals("Pitch:-12.0", Command.SetPitch(-12f).toStatustextString())
+    }
+
+    @Test
+    fun `zoom clamps float rounding artifacts at the exact bounds`() {
+        // The real-world case: slider math landing a hair outside the range.
+        assertEquals("Zoom:1.0", Command.SetZoom(0.9999999f).toStatustextString())
+        assertEquals("Zoom:10.0", Command.SetZoom(10.0000001f).toStatustextString())
     }
 }
