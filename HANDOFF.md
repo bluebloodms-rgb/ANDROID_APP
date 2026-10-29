@@ -564,11 +564,26 @@ CRC bursts are benign x1–x4). Commit-by-commit:
 Also in this window: crash-file prune tie-break made deterministic (`aff6e19`),
 deps batch (`a7352bd`: media3 1.4.1, CameraX 1.4.2, LeakCanary 2.14 debug-only), toolchain
 batch (`c9b4648`: Kotlin 2.0.21 + AGP 8.5.2 + Gradle 8.9 + Compose plugin 2.0.21 + KSP
-2.0.21-1.0.27 + BOM 2024.09.03 + coroutines 1.8.1; Hilt stays 2.50). **All of this is
-built + unit-tested green but NOT yet verified on the MK15** (device unavailable);
-on the next test day install 1.2.0 (3) and verify: reconnect ladder/slow phase in the log,
-no RTSP probe storm after doze/wake, screen stays on, zoom/pitch sends clamp cleanly,
-`Crash-Prune`/parse behaviour unchanged on the wire.
+2.0.21-1.0.27 + BOM 2024.09.03 + coroutines 1.8.1; Hilt stays 2.50), and the first-ever
+`lintDebug` triage (`3ef51d7`, 17 errors fixed: media3 `@UnstableApi` class opt-in,
+`safeName()` guards for the BLUETOOTH_CONNECT name reads, `ACCESS_COARSE_LOCATION` paired
+with FINE; gradle.properties now builds single-JVM — Kotlin in-process, workers max 2 — per
+the 9.6 GB RAM constraint).
+
+**Live-verified on the Samsung A54 / Android 16 (2026-10-29, build 1.2.0 (3) [3ef51d7]; radio
+powered, drone indoors):** version header correct in `gcs.log`; auto-connect on launch →
+Connected to SIYI-5902210770 in ~0.3 s; B2 parse pipeline under real load (1 Hz STATUSTEXT +
+AHRS2 + GLOBAL_POSITION_INT + HEARTBEAT + signed-frame skips resyncing cleanly, zero CRC
+storms); B3/B10 zoom end-to-end — `Sent STATUSTEXT: Zoom:2.0` → vehicle echo `Zoom:2` →
+`Zoom:1.0` → echo `Zoom:1`, one clean send per press, stale echo ignored while pending;
+B5 — `Auto-reconnect skipped: no previously connected/attempted device` (no bonded-device
+guessing); B4 — probe fails once (ENETUNREACH, 2 s), then TWO Activity recreations
+(ui-mode toggles) each logged `Auto-restore skipped … (backoff 300s)` with ZERO re-probes,
+and a fresh process probes exactly once again (recovery confirmed); B9 — app window carries
+FLAG_KEEP_SCREEN_ON (`fl=…80` in dumpsys window) with the wake lock held.
+**Still pending (needs hardware/link-drop):** B1 10 s watchdog against a wedged peer, B6
+ladder 1 s→30 s→60 s across a real drop, B7 chunked reassembly across disconnect (this
+vehicle sends unchunked texts), and the MK15 (Android 9) install + regression pass.
 
 ---
 
@@ -776,10 +791,10 @@ Lower-risk cleanups, any time:
 
 ## 15. Git state
 
-- Branch `android-gcs-bootstrap-77e8a`, **65 commits ahead of `origin`** as of 2026-10-28
-  ~17:30 — SPP TX robustness (§9c) + zoom sync (§7) + MK15/live-test docs + the 2026-10-28
-  P0 bug-hunt batch (§9d: 1.1.0 (2) fixes + 1.2.0 (3) deps/toolchain; session starts at
-  `43ff1cb`, latest `c9b4648`)
+- Branch `android-gcs-bootstrap-77e8a`, **66 commits ahead of `origin`** as of 2026-10-29
+  ~06:35 — SPP TX robustness (§9c) + zoom sync (§7) + MK15/live-test docs + the 2026-10-28
+  P0 bug-hunt batch (§9d: 1.1.0 (2) fixes + 1.2.0 (3) deps/toolchain/lint; session starts at
+  `43ff1cb`, latest `3ef51d7` — includes the A54/Android-16 live verification of §9d)
   (re-measure with `git log --oneline origin/android-gcs-bootstrap-77e8a..HEAD` — this count
   goes stale). Remote:
   `https://github.com/bluebloodms-rgb/ANDROID_APP.git` (pushing needs credentials —
