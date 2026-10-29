@@ -10,6 +10,10 @@
     
     <!-- Location permission (required for Bluetooth scanning on some devices) -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+    <!-- Lint CoarseFineLocation: FINE must be paired with COARSE (needed for
+         BT scanning on API <31; on 31+ neither is used — BLUETOOTH_SCAN is
+         declared neverForLocation). -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
     
     <!-- Camera permission -->
     <uses-permission android:name="android.permission.CAMERA"/>

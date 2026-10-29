@@ -1,5 +1,6 @@
 package com.dronegcs.app.ui.screens
 
+import android.annotation.SuppressLint
 import android.bluetooth.BluetoothDevice
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -244,6 +245,11 @@ fun Phase1TestScreen(
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
+// device.name needs BLUETOOTH_CONNECT on API 31+; this screen is only
+// reachable after the runtime grant (the device list is built from
+// bondedDevices, which already throws without it). Lint cannot see the
+// upstream gating.
+@SuppressLint("MissingPermission")
 @Composable
 fun DeviceItem(
     device: BluetoothDevice,

@@ -1,5 +1,6 @@
 package com.dronegcs.app.viewmodel
 
+import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
@@ -199,7 +200,7 @@ class ConnectionViewModel @Inject constructor(
                     Timber.w("Auto-connect on launch skipped: saved device $address not bonded")
                     return@launch
                 }
-                Timber.i("Auto-connect on launch: connecting to ${device.name ?: "?"} ($address)")
+                Timber.i("Auto-connect on launch: connecting to ${device.safeName() ?: "?"} ($address)")
                 connect(device)
             } catch (e: Exception) {
                 Timber.w(e, "Auto-connect on launch failed")
@@ -218,6 +219,19 @@ class ConnectionViewModel @Inject constructor(
             }
         }
     }
+
+    /**
+     * Best-effort device name. Reading [BluetoothDevice.getName] requires
+     * BLUETOOTH_CONNECT on API 31+; every call path here is already gated
+     * (the UI only offers devices after the runtime grant; auto paths read
+     * bondedDevices first, which itself throws without the grant). The
+     * catch is the last-resort guard for mid-session revocation — a name
+     * read must never crash the auto-reconnect loop. Lint cannot see the
+     * upstream gating, hence the suppress.
+     */
+    @SuppressLint("MissingPermission")
+    private fun BluetoothDevice.safeName(): String? =
+        try { name } catch (e: SecurityException) { null }
 
     private fun scheduleAutoReconnect() {
         // Cancel only the JOB — backoffIndex must survive across retries or
@@ -241,7 +255,7 @@ class ConnectionViewModel @Inject constructor(
                 val delayMs = if (slowPhase) slowRetryMs else backoffDelays[backoffIndex]
                 Timber.d(
                     "Auto-reconnect to %s in %dms (attempt %d%s)",
-                    device.name ?: "?", delayMs, backoffIndex + 1,
+                    device.safeName() ?: "?", delayMs, backoffIndex + 1,
                     if (slowPhase) ", slow phase" else ""
                 )
                 delay(delayMs)
@@ -293,7 +307,7 @@ class ConnectionViewModel @Inject constructor(
      */
     private fun connectInternal(device: BluetoothDevice) {
         _lastAttemptedDevice.value = device
-        _uiState.value = ConnectionUiState.Connecting(device.name)
+        _uiState.value = ConnectionUiState.Connecting(device.safeName())
         val intent = android.content.Intent(context, BluetoothSppService::class.java).apply {
             action = BluetoothSppService.ACTION_CONNECT
             putExtra(BluetoothSppService.EXTRA_DEVICE, device)

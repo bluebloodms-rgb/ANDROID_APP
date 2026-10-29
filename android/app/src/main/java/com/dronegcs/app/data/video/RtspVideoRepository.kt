@@ -31,6 +31,10 @@ import timber.log.Timber
  * thread (Media3 asserts this), so all player lifecycle work runs on
  * [mainScope] — not on a background dispatcher.
  */
+// The RTSP stack deliberately uses media3's unstable-API surface (RtspClient,
+// RtspMediaSource internals): media3 marks RTSP @UnstableApi while it evolves.
+// One opt-in for the whole repository class; all usage stays inside here.
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class RtspVideoRepository(
     private val context: Context
 ) {
