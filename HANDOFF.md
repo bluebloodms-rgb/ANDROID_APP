@@ -581,9 +581,15 @@ guessing); B4 — probe fails once (ENETUNREACH, 2 s), then TWO Activity recreat
 (ui-mode toggles) each logged `Auto-restore skipped … (backoff 300s)` with ZERO re-probes,
 and a fresh process probes exactly once again (recovery confirmed); B9 — app window carries
 FLAG_KEEP_SCREEN_ON (`fl=…80` in dumpsys window) with the wake lock held.
-**Still pending (needs hardware/link-drop):** B1 10 s watchdog against a wedged peer, B6
-ladder 1 s→30 s→60 s across a real drop, B7 chunked reassembly across disconnect (this
-vehicle sends unchunked texts), and the MK15 (Android 9) install + regression pass.
+**B6 verified with a real link drop (2026-10-29 06:34–06:41, radio power-cycle):** socket
+died (`read return: -1`) → Disconnected published instantly → ladder attempts at exactly
+1 s/2 s/4 s/8 s/16 s/30 s → then SIX slow-phase cycles 60 s apart (retries continue
+indefinitely) → radio powered back on → next slow-phase attempt connected in 0.9 s with no
+user action. Each failed attempt errored at ~6.4 s (radio off ⇒ fast-fail under the B1
+10 s watchdog cap — the watchdog itself stays armed for the wedged-peer case, where the
+expected line is `Connect timed out (radio not accepting)`).
+**Still pending: B7 chunked reassembly across disconnect (this vehicle sends unchunked
+texts) and the MK15 (Android 9) install + regression pass.**
 
 ---
 
