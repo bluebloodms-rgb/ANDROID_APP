@@ -1,7 +1,7 @@
 package com.dronegcs.app.ui.components.controls
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -9,16 +9,17 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -31,66 +32,77 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.dronegcs.app.data.logging.FileLogTree
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.dronegcs.app.data.logging.LogFileInfo
 import com.dronegcs.app.ui.components.hud.ChamferShape
-import java.io.File
-import java.io.RandomAccessFile
+import com.dronegcs.app.viewmodel.LogFilesViewModel
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
- * On-phone log reader — NO PC needed (the owner's requirement 2026-10-28:
- * "record log locally itself, without plugging it to any PCs").
+ * On-phone log reader AND manager — NO PC needed (the owner's requirement
+ * 2026-10-28: "record log locally itself, without plugging it to any PCs").
  *
- * Opens straight from the control panel (LOG button) and shows whatever is in
- * [FileLogTree.logDirectory]: `gcs.log`, rotated `gcs.log.1..4` and
- * `crash-*.txt`, picked via a file dropdown. Newest lines render at the
- * BOTTOM (reverseLayout), so the dialog opens on the latest state. Reads are
- * tail-capped at 1 MB on Dispatchers.IO (a 4 MB file must not jank the UI)
- * and REFRESH re-reads while the link is live.
+ * Opens straight from the control panel (LOG button), two tabs:
+ *  - LIVE: tail of the current session's live file (`gcs-<session>.log`).
+ *    Newest lines render at the BOTTOM (reverseLayout) so the dialog opens on
+ *    the latest state; REFRESH re-reads while the link is live.
+ *  - FILES: the in-app log manager — every managed log file on disk (session
+ *    files, their `-partN` overflow chunks, and legacy `gcs.log`/`gcs.log.N`
+ *    from pre-1.3.0 builds; crash dumps are NOT listed). Rows show name,
+ *    size and modified time; the live session row is tagged LIVE and has NO
+ *    delete button — the writer holds that file open. Other rows can be
+ *    deleted individually (trash), or all at once ("DELETE ALL", confirmed
+ *    via AlertDialog). Tapping a row shows its tail.
+ *
+ * There is NO auto-prune (owner decision 2026-11-01): files accumulate and
+ * are only removed here, by hand. Reads are tail-capped at 1 MB on
+ * Dispatchers.IO (a 4 MB file must not jank the UI).
  */
 @Composable
 fun LogViewerDialog(onDismiss: () -> Unit) {
-    val context = LocalContext.current
+    val vm: LogFilesViewModel = hiltViewModel()
+    var tab by remember { mutableStateOf(LogTab.LIVE) }
     var refreshTick by remember { mutableIntStateOf(0) }
-    var files by remember { mutableStateOf<List<File>>(emptyList()) }
-    var selectedName by remember { mutableStateOf(FileLogTree.LOG_NAME) }
+    // FILES tab: file currently being tailed; null = show the list.
+    var viewing by remember { mutableStateOf<LogFileInfo?>(null) }
+    var confirmDeleteAll by remember { mutableStateOf(false) }
     // null = still reading; empty list = nothing to show yet.
     var lines by remember { mutableStateOf<List<String>?>(null) }
     var infoText by remember { mutableStateOf("") }
     var truncated by remember { mutableStateOf(false) }
-    var menuOpen by remember { mutableStateOf(false) }
 
-    LaunchedEffect(refreshTick, selectedName) {
-        // Directory listing + up-to-1-MB tail read happen on IO, never main.
-        val (list, readFile, text, cut) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            val dir = FileLogTree.logDirectory(context)
-            val l = (dir.listFiles()?.filter { it.isFile && it.length() > 0 } ?: emptyList())
-                .sortedWith(compareBy({ sortRank(it) }, { -it.lastModified() }))
-            val f = l.firstOrNull { it.name == selectedName } ?: l.firstOrNull()
-            if (f == null) Quad(l, null, "", false)
-            else {
-                val (t, c) = readTail(f, MAX_VIEW_BYTES)
-                Quad(l, f, t, c)
-            }
-        }
-        files = list
-        val file = readFile
-        if (file == null) {
-            lines = emptyList()
-            infoText = "no log files yet"
+    // Directory listing happens whenever the FILES tab is shown or refreshed.
+    LaunchedEffect(tab, refreshTick) {
+        if (tab == LogTab.FILES) vm.refresh()
+    }
+
+    // Tail read: LIVE tab → the live session file; FILES tab → the file
+    // being viewed. All I/O inside the repository (Dispatchers.IO).
+    val tailTarget: java.io.File? =
+        if (tab == LogTab.LIVE) vm.liveFile else viewing?.file
+    LaunchedEffect(tab, viewing, refreshTick) {
+        val f = tailTarget
+        if (f == null) {
+            lines = null
+            infoText = ""
             truncated = false
             return@LaunchedEffect
         }
-        selectedName = file.name
+        val (text, cut) = vm.readTail(f, MAX_VIEW_BYTES)
         truncated = cut
-        infoText = "${formatSize(file.length())} file" +
+        infoText = "${formatSize(f.length())} file" +
             if (cut) " · showing last ${formatSize(MAX_VIEW_BYTES)}" else ""
         lines = text.split('\n').dropLastWhile { it.isEmpty() }
     }
@@ -106,7 +118,7 @@ fun LogViewerDialog(onDismiss: () -> Unit) {
             tonalElevation = 0.dp
         ) {
             Column(Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 8.dp)) {
-                // ── Header: title + file picker ─────────────────────────
+                // ── Header: title + LIVE/FILES toggle + back + REFRESH ──
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -120,40 +132,32 @@ fun LogViewerDialog(onDismiss: () -> Unit) {
                             fontSize = 14.sp
                         )
                         Spacer(Modifier.width(8.dp))
-                        Box {
-                            OutlinedButton(
-                                onClick = { menuOpen = true },
+                        LogTab.entries.forEach { t ->
+                            TextButton(
+                                onClick = {
+                                    tab = t
+                                    if (t == LogTab.LIVE) viewing = null
+                                },
                                 modifier = Modifier.height(30.dp)
                             ) {
                                 Text(
-                                    text = if (selectedName.length > 34)
-                                        "…${selectedName.takeLast(33)}" else selectedName,
+                                    text = t.label,
                                     fontSize = 10.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    maxLines = 1
-                                )
-                                Icon(
-                                    imageVector = Icons.Default.KeyboardArrowDown,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(14.dp)
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (tab == t) Color(0xFFFFB300) else Color(0xFF8FA0B0)
                                 )
                             }
-                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                files.forEach { f ->
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                text = "${f.name}  ·  ${formatSize(f.length())}",
-                                                fontSize = 11.sp,
-                                                fontFamily = FontFamily.Monospace
-                                            )
-                                        },
-                                        onClick = {
-                                            menuOpen = false
-                                            selectedName = f.name
-                                        }
-                                    )
-                                }
+                        }
+                        if (tab == LogTab.FILES && viewing != null) {
+                            TextButton(
+                                onClick = { viewing = null },
+                                modifier = Modifier.height(30.dp)
+                            ) {
+                                Text(
+                                    text = "← FILES",
+                                    fontSize = 10.sp,
+                                    color = Color(0xFF8FA0B0)
+                                )
                             }
                         }
                     }
@@ -170,38 +174,68 @@ fun LogViewerDialog(onDismiss: () -> Unit) {
                     },
                     color = if (truncated) Color(0xFFFFB300) else Color(0xFF8FA0B0),
                     fontSize = 9.sp,
-                    fontFamily = FontFamily.Monospace
+                    fontFamily = FontFamily.Monospace,
+                    minLines = 1
                 )
 
-                // ── Log lines: newest at the BOTTOM ─────────────────────
-                val currentLines = lines
-                when {
-                    currentLines == null -> Text(
-                        text = "Reading…",
-                        color = Color(0xFF8FA0B0),
-                        fontSize = 11.sp,
-                        modifier = Modifier.padding(top = 16.dp)
-                    )
-                    currentLines.isEmpty() -> Text(
-                        text = "Log is empty — it fills in while the app runs.",
-                        color = Color(0xFF8FA0B0),
-                        fontSize = 11.sp,
-                        modifier = Modifier.padding(top = 16.dp)
-                    )
-                    else -> LazyColumn(
-                        modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 4.dp),
-                        reverseLayout = true
-                    ) {
-                        items(currentLines.size) { i ->
-                            // reverseLayout: index 0 = LAST line, drawn at the
-                            // bottom — the dialog opens on the newest entry.
-                            Text(
-                                text = currentLines[currentLines.size - 1 - i],
-                                color = Color(0xFFD8FFE9),
-                                fontSize = 9.sp,
-                                lineHeight = 11.sp,
-                                fontFamily = FontFamily.Monospace
-                            )
+                // ── Body: file list (manager) or log tail (reader) ──────
+                val fileList = vm.files.collectAsStateWithLifecycle().value
+                if (tab == LogTab.FILES && viewing == null) {
+                    when {
+                        fileList == null -> Text(
+                            text = "Reading…",
+                            color = Color(0xFF8FA0B0),
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(top = 16.dp)
+                        )
+                        fileList.isEmpty() -> Text(
+                            text = "No log files yet — they appear once the app logs.",
+                            color = Color(0xFF8FA0B0),
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(top = 16.dp)
+                        )
+                        else -> LazyColumn(
+                            modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 4.dp)
+                        ) {
+                            items(fileList.size) { i ->
+                                LogFileRow(
+                                    info = fileList[i],
+                                    onClick = { viewing = fileList[i] },
+                                    onDelete = { vm.delete(fileList[i]) }
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    val currentLines = lines
+                    when {
+                        currentLines == null -> Text(
+                            text = "Reading…",
+                            color = Color(0xFF8FA0B0),
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(top = 16.dp)
+                        )
+                        currentLines.isEmpty() -> Text(
+                            text = "Log is empty — it fills in while the app runs.",
+                            color = Color(0xFF8FA0B0),
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(top = 16.dp)
+                        )
+                        else -> LazyColumn(
+                            modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 4.dp),
+                            reverseLayout = true
+                        ) {
+                            items(currentLines.size) { i ->
+                                // reverseLayout: index 0 = LAST line, drawn at the
+                                // bottom — the dialog opens on the newest entry.
+                                Text(
+                                    text = currentLines[currentLines.size - 1 - i],
+                                    color = Color(0xFFD8FFE9),
+                                    fontSize = 9.sp,
+                                    lineHeight = 11.sp,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
                         }
                     }
                 }
@@ -209,47 +243,117 @@ fun LogViewerDialog(onDismiss: () -> Unit) {
                 // ── Actions ─────────────────────────────────────────────
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.End
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (tab == LogTab.FILES) {
+                        val deletable = fileList?.count { !it.isLive } ?: 0
+                        TextButton(
+                            onClick = { confirmDeleteAll = true },
+                            enabled = deletable > 0
+                        ) {
+                            Text(
+                                text = "DELETE ALL ($deletable)",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (deletable > 0) Color(0xFFFF6B6B) else Color(0xFF8FA0B0)
+                            )
+                        }
+                    } else {
+                        Spacer(Modifier.width(1.dp))
+                    }
                     TextButton(onClick = onDismiss) { Text("CLOSE") }
+                }
+
+                // ── Delete-all confirmation ─────────────────────────────
+                if (confirmDeleteAll) {
+                    AlertDialog(
+                        onDismissRequest = { confirmDeleteAll = false },
+                        title = { Text("Delete log files?") },
+                        text = {
+                            Text(
+                                "Every log file except the current session's live " +
+                                    "file will be deleted. This cannot be undone."
+                            )
+                        },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                confirmDeleteAll = false
+                                viewing = null
+                                vm.deleteAllExceptLive()
+                            }) { Text("Delete") }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { confirmDeleteAll = false }) {
+                                Text("Cancel")
+                            }
+                        }
+                    )
                 }
             }
         }
     }
 }
 
-/** gcs.log first, rotated next, crash dumps last (each group newest-first). */
-private fun sortRank(f: File): Int = when {
-    f.name == FileLogTree.LOG_NAME -> 0
-    f.name.startsWith("${FileLogTree.LOG_NAME}.") -> 1
-    else -> 2
-}
-
-/** Deconstructed Pair-of-4 for the IO read result. */
-private data class Quad(val files: List<File>, val file: File?, val text: String, val cut: Boolean)
-
-/**
- * Read up to [maxBytes] from the END of [file] (tail view). Returns
- * (text, truncated); when truncated the first (partial) line is dropped so
- * the view never starts mid-line.
- */
-private fun readTail(file: File, maxBytes: Long): Pair<String, Boolean> {
-    val len = file.length()
-    if (len == 0L) return "" to false
-    val truncated = len > maxBytes
-    RandomAccessFile(file, "r").use { raf ->
-        val start = if (truncated) len - maxBytes else 0L
-        raf.seek(start)
-        val bytes = ByteArray((len - start).toInt())
-        raf.readFully(bytes)
-        var text = String(bytes, Charsets.UTF_8)
-        if (truncated) {
-            val nl = text.indexOf('\n')
-            if (nl >= 0) text = text.substring(nl + 1)
+/** One row of the FILES list: name + size/modified, LIVE tag or trash. */
+@Composable
+private fun LogFileRow(
+    info: LogFileInfo,
+    onClick: () -> Unit,
+    onDelete: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 34.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = info.name,
+                color = if (info.isLive) Color(0xFFFFB300) else Color(0xFFD8FFE9),
+                fontSize = 10.sp,
+                fontFamily = FontFamily.Monospace,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "${formatSize(info.sizeBytes)} · ${formatTime(info.lastModified)}",
+                color = Color(0xFF8FA0B0),
+                fontSize = 8.sp,
+                fontFamily = FontFamily.Monospace
+            )
         }
-        return text to truncated
+        if (info.isLive) {
+            // The writer's file: tagged, never deletable.
+            Text(
+                text = "LIVE",
+                color = Color(0xFFFFB300),
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(start = 8.dp)
+            )
+        } else {
+            IconButton(onClick = onDelete, modifier = Modifier.size(28.dp)) {
+                Icon(
+                    imageVector = Icons.Default.Delete,
+                    contentDescription = "Delete ${info.name}",
+                    tint = Color(0xFFFF6B6B),
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
     }
 }
+
+/** Compact modification time for the FILES list: `Oct 29 06:34:05`. */
+private fun formatTime(millis: Long): String =
+    SimpleDateFormat("MMM dd HH:mm:ss", Locale.US).format(Date(millis))
+
+private enum class LogTab(val label: String) { LIVE("LIVE"), FILES("FILES") }
 
 private fun formatSize(bytes: Long): String = when {
     bytes >= 1024 * 1024 -> "%.1f MB".format(bytes / (1024.0 * 1024.0))
