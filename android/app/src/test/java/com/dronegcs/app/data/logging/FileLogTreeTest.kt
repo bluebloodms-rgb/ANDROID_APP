@@ -12,10 +12,11 @@ import timber.log.Timber
 import java.io.File
 
 /**
- * JVM tests for [FileLogTree]: format, DEBUG+ filtering, redaction, rotation,
- * ring buffer, flush-on-WARN, and crash dumps. No Robolectric — the tree is
- * pure File I/O (android.os.Build fields resolve to null on the mockable jar,
- * which only affects crash-file header text, not these assertions).
+ * JVM tests for [FileLogTree]: format, DEBUG+ filtering, redaction, per-
+ * session naming, part-file rotation (no prune), ring buffer, flush-on-WARN,
+ * and crash dumps. No Robolectric — the tree is pure File I/O
+ * (android.os.Build fields resolve to null on the mockable jar, which only
+ * affects crash-file header text, not these assertions).
  */
 class FileLogTreeTest {
 
@@ -25,7 +26,8 @@ class FileLogTreeTest {
     private lateinit var dir: File
     private lateinit var tree: FileLogTree
 
-    private val logFile get() = File(dir, FileLogTree.LOG_NAME)
+    /** The live session file of [tree] — `gcs-<session>.log`. */
+    private val logFile get() = File(dir, FileLogTree.sessionFileName(tree.sessionId))
 
     @Before
     fun setUp() {
@@ -96,24 +98,54 @@ class FileLogTreeTest {
         assertEquals("no ids here", tree.redact("no ids here"))
     }
 
-    // ── Rotation ─────────────────────────────────────────────────────────
+    // ── Per-session naming + part rotation ───────────────────────────────
 
     @Test
-    fun `rotates when file exceeds cap and keeps newest lines`() {
-        val small = FileLogTree(dir, maxFileBytes = 200, maxRotated = 2)
+    fun `session file is named after the session id and marked live`() {
+        tree.sessionId = "261101-193042-1b7c"
+        Timber.d("hello")
+        tree.flushNow()
+        val f = File(dir, "gcs-261101-193042-1b7c.log")
+        assertTrue("session file missing", f.exists())
+        assertTrue(f.readText().contains("hello"))
+        assertTrue(FileLogTree.isLiveSessionFile(f.name, tree.sessionId))
+        // legacy + part files are never "the live one"
+        assertFalse(FileLogTree.isLiveSessionFile("gcs.log", tree.sessionId))
+        assertFalse(
+            FileLogTree.isLiveSessionFile("gcs-261101-193042-1b7c-part1.log", tree.sessionId)
+        )
+    }
+
+    @Test
+    fun `managed log file names are recognized and crash files are not`() {
+        assertTrue(FileLogTree.isManagedLogFile("gcs-261101-193042-1b7c.log"))
+        assertTrue(FileLogTree.isManagedLogFile("gcs-261101-193042-1b7c-part2.log"))
+        assertTrue(FileLogTree.isManagedLogFile("gcs.log"))
+        assertTrue(FileLogTree.isManagedLogFile("gcs.log.3"))
+        assertFalse(FileLogTree.isManagedLogFile("crash-261101-193042-1b7c-20261101.txt"))
+        assertFalse(FileLogTree.isManagedLogFile("settings.txt"))
+    }
+
+    @Test
+    fun `overflow chunks session file into part files and never prunes`() {
+        val small = FileLogTree(dir, maxFileBytes = 200).apply { sessionId = "testsess" }
         Timber.uprootAll()
         Timber.plant(small)
         try {
             repeat(20) { i -> Timber.d("line-$i") }
             small.flushNow()
-            // After rotation the current file holds the newest lines and at
-            // least one rotated file exists holding older ones.
-            val rotated = File(dir, "${FileLogTree.LOG_NAME}.1")
-            assertTrue("rotated file missing", rotated.exists())
-            assertTrue(
-                "newest line lost",
-                logFile.readText().contains("line-19")
-            )
+            val live = File(dir, FileLogTree.sessionFileName("testsess"))
+            val part1 = File(dir, FileLogTree.partFileName("testsess", 1))
+            // After rotation the live file holds the newest lines and the
+            // older chunk sits in -part1.
+            assertTrue("part file missing", part1.exists())
+            assertTrue("newest line lost", live.readText().contains("line-19"))
+            // Second overflow produces part2; part1 is untouched (NO pruning —
+            // session logs are only ever deleted by hand in-app).
+            repeat(20) { i -> Timber.d("burst-$i") }
+            small.flushNow()
+            assertTrue("second part missing", File(dir, FileLogTree.partFileName("testsess", 2)).exists())
+            assertTrue("part1 was pruned", part1.exists())
         } finally {
             Timber.uprootAll()
             small.close()

@@ -15,8 +15,19 @@ import java.util.Locale
  * problems can be diagnosed AFTER the fact (adb pull, no app UI involved).
  *
  * Design (HANDOFF §"On-device log files"):
- *  - Location: `getExternalFilesDir("logs")` (fallback `filesDir/logs`) →
- *    `gcs.log` + rotated `gcs.log.1` .. `gcs.log.4`, 4 MB each = 20 MB cap.
+ *  - Location: `getExternalFilesDir("logs")` (fallback `filesDir/logs`).
+ *  - One file per app open (owner requirement 2026-11-01): `gcs-<session>.log`
+ *    — <session> is the `yyMMdd-HHmmss-xxxx` stamp generated in
+ *    Application.onCreate, so the file NAME carries the open date/time.
+ *    Legacy builds wrote one shared `gcs.log` + `gcs.log.N`; those files stay
+ *    on disk and remain deletable via the in-app manager.
+ *  - Overflow chunks: when the session file reaches [maxFileBytes] it is
+ *    renamed `gcs-<session>-partN.log` (N = 1, 2, …) and writing continues
+ *    in a fresh `gcs-<session>.log` — that base name therefore ALWAYS
+ *    identifies the live file of the current session.
+ *  - NO auto-pruning of session logs (owner decision 2026-11-01): files
+ *    accumulate and are deleted by hand in the in-app manager. Crash dumps
+ *    keep their newest-[MAX_CRASH_FILES] rule.
  *  - Format: `2026-10-27 16:12:03.123 D/Tag[thread]: message` — logcat-like so
  *    existing grep recipes keep working. Thread name shown only off-main.
  *  - Level: DEBUG+ only. `Timber.v` per-frame lines (15-65/s) stay logcat-only.
@@ -35,7 +46,6 @@ import java.util.Locale
 class FileLogTree(
     private val directory: File,
     private val maxFileBytes: Long = 4L * 1024 * 1024,
-    private val maxRotated: Int = 4,
     private val ringCapacity: Int = 200
 ) : Timber.Tree() {
 
@@ -117,8 +127,8 @@ class FileLogTree(
             ensureWriter()
             val bytes = line.length + 1
             // Rotate BEFORE the write when this line would push the current
-            // file past the cap — so gcs.log always holds the newest lines
-            // and never exceeds maxFileBytes by more than one line.
+            // file past the cap — so the live session file always holds the
+            // newest lines and never exceeds maxFileBytes by more than one.
             if (currentBytes > 0 && currentBytes + bytes > maxFileBytes) {
                 closeWriterLocked()
                 rotateLocked()
@@ -175,7 +185,9 @@ class FileLogTree(
     private fun ensureWriter(): BufferedWriter {
         writer?.let { return it }
         if (!directory.exists()) directory.mkdirs()
-        val file = File(directory, LOG_NAME)
+        // The live file of THIS app-open is always `gcs-<session>.log`; the
+        // name is resolved at open time from the current session id.
+        val file = File(directory, sessionFileName(sessionId))
         currentBytes = file.length()
         val w = BufferedWriter(FileWriter(file, true))
         writer = w
@@ -203,18 +215,13 @@ class FileLogTree(
     }
 
     private fun rotateLocked() {
-        // gcs.log.3 -> gcs.log.4 ... gcs.log -> gcs.log.1, oldest deleted.
-        for (i in maxRotated downTo 1) {
-            val from = File(directory, "$LOG_NAME.$i")
-            val to = File(directory, "$LOG_NAME.${i + 1}")
-            if (i == maxRotated) {
-                from.delete()
-            } else if (from.exists()) {
-                from.renameTo(to)
-            }
-        }
-        val base = File(directory, LOG_NAME)
-        if (base.exists()) base.renameTo(File(directory, "$LOG_NAME.1"))
+        // Chunk the filled file off to `-partN` and let ensureWriter() start
+        // a fresh live file. Part files are immutable history — NOTHING here
+        // ever deletes one (session logs are only removed by hand in-app).
+        var part = 1
+        while (File(directory, partFileName(sessionId, part)).exists()) part++
+        val base = File(directory, sessionFileName(sessionId))
+        if (base.exists()) base.renameTo(File(directory, partFileName(sessionId, part)))
         currentBytes = 0
     }
 
@@ -235,7 +242,28 @@ class FileLogTree(
         const val LOG_NAME = "gcs.log"
         const val MAX_CRASH_FILES = 5
 
-        /** Single source of truth for where logs live (plant + in-app viewer). */
+        /** Live file of one app-open: `gcs-261101-193042-1b7c.log`. */
+        fun sessionFileName(sessionId: String): String = "gcs-$sessionId.log"
+
+        /** Immutable overflow chunk of a session: `gcs-<session>-part2.log`. */
+        fun partFileName(sessionId: String, part: Int): String = "gcs-$sessionId-part$part.log"
+
+        /**
+         * The one file the tree is actively writing (matched by NAME — the
+         * manager UI must never offer to delete it while the writer is open).
+         */
+        fun isLiveSessionFile(name: String, sessionId: String): Boolean =
+            name == sessionFileName(sessionId)
+
+        /**
+         * Anything this app's logging created: session files, their part
+         * chunks, and legacy `gcs.log` / `gcs.log.N` from pre-1.3.0 builds.
+         * Crash dumps (`crash-*.txt`) are NOT managed log files.
+         */
+        fun isManagedLogFile(name: String): Boolean =
+            name.startsWith("gcs") && name.contains(".log")
+
+        /** Single source of truth for where logs live (plant + in-app manager). */
         fun logDirectory(context: android.content.Context): File =
             context.getExternalFilesDir("logs") ?: File(context.filesDir, "logs")
     }

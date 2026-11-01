@@ -9,17 +9,26 @@ import timber.log.Timber
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import javax.inject.Inject
 
 @HiltAndroidApp
 class DroneGCSApplication : Application() {
+
+    // Hilt field injection happens in super.onCreate() — by the time the
+    // body below runs this is the SAME singleton the manager/repository get
+    // (di.LoggingModule), so the "live file" check and the writer agree.
+    @Inject
+    lateinit var fileTree: FileLogTree
+
     override fun onCreate() {
         super.onCreate()
 
         // On-device log file: planted in DEBUG AND RELEASE so field problems
         // are reviewable later — in-app (control panel → LOG) or via
         // `adb pull .../files/logs/` (HANDOFF §"On-device log files").
-        // Level policy (DEBUG+) lives in the tree.
-        val fileTree = FileLogTree(FileLogTree.logDirectory(this)).apply { sessionId = newSessionId() }
+        // Level policy (DEBUG+) lives in the tree. The session stamp set here
+        // names this app-open's file: gcs-<session>.log.
+        fileTree.sessionId = newSessionId()
         Timber.plant(fileTree)
 
         // Live adb workflow unchanged: logcat mirror only in debug builds.
