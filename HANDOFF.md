@@ -529,7 +529,7 @@ no `Write error`/`Read error` in the new session; rotation of the previous sessi
 
 ---
 
-### 9d. P0 bug-hunt batch (fixed 2026-10-28, versions 1.1.0 (2) + 1.2.0 (3); MK15 verification pending)
+### 9d. P0 bug-hunt batch (fixed 2026-10-28, versions 1.1.0 (2) + 1.2.0 (3); MK15 A54-verified + MK15 install checked)
 
 Evidence base: full device-log mining of `gcs.log` + `gcs.log.1` (RTSP probe storm 9 probes /
 3.5 min at 12:52; the 13:33 link-death incident; ~14% of log lines were duplicate RX STATUSTEXT;
@@ -612,8 +612,19 @@ indefinitely) → radio powered back on → next slow-phase attempt connected in
 user action. Each failed attempt errored at ~6.4 s (radio off ⇒ fast-fail under the B1
 10 s watchdog cap — the watchdog itself stays armed for the wedged-peer case, where the
 expected line is `Connect timed out (radio not accepting)`).
+**MK15 (Android 9) — 1.3.0 (5) installed + live-checked (2026-11-01 14:33, `878007c5`):**
+new version header correct (`DroneGCS 1.3.0 (5) debug [c5aa964] | QUALCOMM MK15 | Android 9`),
+auto-connect ladder runs against the unpowered radio (attempt 7 → `slow phase` 60 s — B6
+behaviour confirmed on Android 9), fresh process fired exactly ONE RTSP probe (B4 by design,
+`Cannot reach … SocketTimeout` overlay once, no storm). **§5 log features verified
+end-to-end on the MK15 UI:** two app opens → two timestamped files (`gcs-261101-143303-36a0`,
+`gcs-261101-143332-af41`); LOG → LIVE tails the session file; FILES lists all four managed
+files newest-first (live tagged, no trash) with legacy `gcs.log*` included and crash files
+excluded; per-row trash deleted the first session file; DELETE ALL (2) confirmed via the
+AlertDialog → only the live file remained and kept growing (writer unharmed); row tap →
+tail view with ← FILES back. 120 unit tests green; lintDebug clean.
 **Still pending: B7 chunked reassembly across disconnect (this vehicle sends unchunked
-texts) and the MK15 (Android 9) install + regression pass.**
+texts) and the full MK15 connect/zoom regression with a powered radio.**
 
 ---
 
@@ -821,10 +832,11 @@ Lower-risk cleanups, any time:
 
 ## 15. Git state
 
-- Branch `android-gcs-bootstrap-77e8a`, **66 commits ahead of `origin`** as of 2026-10-29
-  ~06:35 — SPP TX robustness (§9c) + zoom sync (§7) + MK15/live-test docs + the 2026-10-28
-  P0 bug-hunt batch (§9d: 1.1.0 (2) fixes + 1.2.0 (3) deps/toolchain/lint; session starts at
-  `43ff1cb`, latest `3ef51d7` — includes the A54/Android-16 live verification of §9d)
+- Branch `android-gcs-bootstrap-77e8a`, **74 commits ahead of `origin`** as of 2026-11-01
+  ~14:40 — SPP TX robustness (§9c) + zoom sync (§7) + MK15/live-test docs + the 2026-10-28
+  P0 bug-hunt batch (§9d) + the 2026-11-01 log-features batch (§5: per-session files +
+  in-app manager, 1.3.0 (5); session commits `f05bd19` `a09953b` `c5ff27c` `c5aa964`,
+  A54/Android-16 + MK15/Android-9 checked)
   (re-measure with `git log --oneline origin/android-gcs-bootstrap-77e8a..HEAD` — this count
   goes stale). Remote:
   `https://github.com/bluebloodms-rgb/ANDROID_APP.git` (pushing needs credentials —
