@@ -87,6 +87,21 @@ class LogFilesRepository(
     }
 
     /**
+     * Batch delete of the checkbox-selected files ([infos]). The live session
+     * file is skipped even if selected (same double guard as [delete]).
+     * Returns how many files were removed.
+     */
+    suspend fun deleteSelected(infos: List<LogFileInfo>): Int = withContext(Dispatchers.IO) {
+        var deleted = 0
+        infos.forEach { info ->
+            val liveNow = info.isLive ||
+                FileLogTree.isLiveSessionFile(info.name, fileTree.sessionId)
+            if (!liveNow && info.file.delete()) deleted++
+        }
+        deleted
+    }
+
+    /**
      * Read up to [maxBytes] from the END of [file] (tail view). Returns
      * (text, truncated); when truncated the first (partial) line is dropped
      * so the view never starts mid-line.

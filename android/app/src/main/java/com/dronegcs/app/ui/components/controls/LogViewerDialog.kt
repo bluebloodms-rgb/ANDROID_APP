@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
@@ -61,10 +62,13 @@ import java.util.Locale
  *  - FILES: the in-app log manager — every managed log file on disk (session
  *    files, their `-partN` overflow chunks, and legacy `gcs.log`/`gcs.log.N`
  *    from pre-1.3.0 builds; crash dumps are NOT listed). Rows show name,
- *    size and modified time; the live session row is tagged LIVE and has NO
- *    delete button — the writer holds that file open. Other rows can be
- *    deleted individually (trash), or all at once ("DELETE ALL", confirmed
- *    via AlertDialog). Tapping a row shows its tail.
+ *    size and modified time, and carry a CHECKBOX — select any set of files
+ *    and "DELETE SELECTED (k)" removes them behind one confirm dialog; with
+ *    nothing selected the button reads "DELETE ALL (n)" (everything except
+ *    the live file). Tap a file name to view its tail; the per-row trash is
+ *    kept for quick single deletes. The live session row is tagged LIVE,
+ *    its checkbox is disabled and it has NO trash — the writer holds that
+ *    file open, and LogFilesRepository re-checks the name on every delete.
  *
  * There is NO auto-prune (owner decision 2026-11-01): files accumulate and
  * are only removed here, by hand. Reads are tail-capped at 1 MB on
@@ -77,7 +81,9 @@ fun LogViewerDialog(onDismiss: () -> Unit) {
     var refreshTick by remember { mutableIntStateOf(0) }
     // FILES tab: file currently being tailed; null = show the list.
     var viewing by remember { mutableStateOf<LogFileInfo?>(null) }
-    var confirmDeleteAll by remember { mutableStateOf(false) }
+    // FILES tab: names ticked for batch delete (live rows can never be added).
+    var selected by remember { mutableStateOf(setOf<String>()) }
+    var confirmDelete by remember { mutableStateOf(false) }
     // null = still reading; empty list = nothing to show yet.
     var lines by remember { mutableStateOf<List<String>?>(null) }
     var infoText by remember { mutableStateOf("") }
@@ -136,7 +142,10 @@ fun LogViewerDialog(onDismiss: () -> Unit) {
                             TextButton(
                                 onClick = {
                                     tab = t
-                                    if (t == LogTab.LIVE) viewing = null
+                                    if (t == LogTab.LIVE) {
+                                        viewing = null
+                                        selected = emptySet()
+                                    }
                                 },
                                 modifier = Modifier.height(30.dp)
                             ) {
@@ -200,6 +209,14 @@ fun LogViewerDialog(onDismiss: () -> Unit) {
                             items(fileList.size) { i ->
                                 LogFileRow(
                                     info = fileList[i],
+                                    checked = !fileList[i].isLive && fileList[i].name in selected,
+                                    onCheckedChange = { checked ->
+                                        selected = if (checked) {
+                                            selected + fileList[i].name
+                                        } else {
+                                            selected - fileList[i].name
+                                        }
+                                    },
                                     onClick = { viewing = fileList[i] },
                                     onDelete = { vm.delete(fileList[i]) }
                                 )
@@ -241,22 +258,36 @@ fun LogViewerDialog(onDismiss: () -> Unit) {
                 }
 
                 // ── Actions ─────────────────────────────────────────────
+                // One adaptive destructive button: with ticked rows it deletes
+                // exactly the selection, otherwise everything except live.
+                val selectedInfos = fileList
+                    ?.filter { !it.isLive && it.name in selected }
+                    ?: emptyList()
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (tab == LogTab.FILES) {
-                        val deletable = fileList?.count { !it.isLive } ?: 0
+                        val selectedCount = selectedInfos.size
+                        val deletableAll = fileList?.count { !it.isLive } ?: 0
                         TextButton(
-                            onClick = { confirmDeleteAll = true },
-                            enabled = deletable > 0
+                            onClick = { confirmDelete = true },
+                            enabled = if (selectedCount > 0) true else deletableAll > 0
                         ) {
                             Text(
-                                text = "DELETE ALL ($deletable)",
+                                text = if (selectedCount > 0) {
+                                    "DELETE SELECTED ($selectedCount)"
+                                } else {
+                                    "DELETE ALL ($deletableAll)"
+                                },
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (deletable > 0) Color(0xFFFF6B6B) else Color(0xFF8FA0B0)
+                                color = if (selectedCount > 0 || deletableAll > 0) {
+                                    Color(0xFFFF6B6B)
+                                } else {
+                                    Color(0xFF8FA0B0)
+                                }
                             )
                         }
                     } else {
@@ -265,26 +296,47 @@ fun LogViewerDialog(onDismiss: () -> Unit) {
                     TextButton(onClick = onDismiss) { Text("CLOSE") }
                 }
 
-                // ── Delete-all confirmation ─────────────────────────────
-                if (confirmDeleteAll) {
+                // ── Delete confirmation (selection or all) ──────────────
+                if (confirmDelete) {
+                    val count = selectedInfos.size
                     AlertDialog(
-                        onDismissRequest = { confirmDeleteAll = false },
-                        title = { Text("Delete log files?") },
+                        onDismissRequest = { confirmDelete = false },
+                        title = {
+                            Text(
+                                if (count > 0) {
+                                    "Delete $count selected log file" +
+                                        if (count == 1) "?" else "s?"
+                                } else {
+                                    "Delete log files?"
+                                }
+                            )
+                        },
                         text = {
                             Text(
-                                "Every log file except the current session's live " +
-                                    "file will be deleted. This cannot be undone."
+                                if (count > 0) {
+                                    "The $count selected log file" +
+                                        (if (count == 1) " will" else "s will") +
+                                        " be deleted. This cannot be undone."
+                                } else {
+                                    "Every log file except the current session's live " +
+                                        "file will be deleted. This cannot be undone."
+                                }
                             )
                         },
                         confirmButton = {
                             TextButton(onClick = {
-                                confirmDeleteAll = false
+                                confirmDelete = false
                                 viewing = null
-                                vm.deleteAllExceptLive()
+                                if (count > 0) {
+                                    vm.deleteSelected(selectedInfos)
+                                    selected = emptySet()
+                                } else {
+                                    vm.deleteAllExceptLive()
+                                }
                             }) { Text("Delete") }
                         },
                         dismissButton = {
-                            TextButton(onClick = { confirmDeleteAll = false }) {
+                            TextButton(onClick = { confirmDelete = false }) {
                                 Text("Cancel")
                             }
                         }
@@ -295,23 +347,39 @@ fun LogViewerDialog(onDismiss: () -> Unit) {
     }
 }
 
-/** One row of the FILES list: name + size/modified, LIVE tag or trash. */
+/**
+ * One row of the FILES list: checkbox (batch select) + name/size/modified
+ * (tap = view the tail) + LIVE tag or trash. The live file's checkbox is
+ * disabled and it has no trash — the writer's file is never deletable.
+ */
 @Composable
 private fun LogFileRow(
     info: LogFileInfo,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
     onClick: () -> Unit,
     onDelete: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 34.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .clickable(onClick = onClick)
+            .heightIn(min = 40.dp)
             .padding(horizontal = 4.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(Modifier.weight(1f)) {
+        Checkbox(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            enabled = !info.isLive,
+            modifier = Modifier.size(28.dp)
+        )
+        Column(
+            Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(6.dp))
+                .clickable(onClick = onClick)
+                .padding(horizontal = 6.dp, vertical = 2.dp)
+        ) {
             Text(
                 text = info.name,
                 color = if (info.isLive) Color(0xFFFFB300) else Color(0xFFD8FFE9),

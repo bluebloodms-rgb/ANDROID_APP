@@ -109,6 +109,27 @@ class LogFilesRepositoryTest {
         assertEquals(0, repo.deleteAllExceptLive())
     }
 
+    @Test
+    fun `deleteSelected removes chosen files and skips the live one`() = runBlocking {
+        val old1 = file("gcs.log", modified = 1_000L)
+        val old2 = file("gcs-$sessionId-part1.log", modified = 2_000L)
+        val live = file("gcs-$sessionId.log", modified = 3_000L)
+
+        assertEquals(
+            2,
+            repo.deleteSelected(
+                listOf(
+                    LogFileInfo(file = old1),
+                    LogFileInfo(file = old2),
+                    LogFileInfo(file = live, isLive = true) // even if "selected"
+                )
+            )
+        )
+        assertFalse(old1.exists())
+        assertFalse(old2.exists())
+        assertTrue("live file was deleted!", live.exists())
+    }
+
     // ── Tail read ────────────────────────────────────────────────────────
 
     @Test

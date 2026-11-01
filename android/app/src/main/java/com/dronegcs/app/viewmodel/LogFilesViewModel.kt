@@ -56,6 +56,14 @@ class LogFilesViewModel @Inject constructor(
         }
     }
 
+    /** Delete the checkbox-selected files (live file skipped), then refresh. */
+    fun deleteSelected(infos: List<LogFileInfo>) {
+        viewModelScope.launch {
+            repository.deleteSelected(infos)
+            _files.value = repository.list()
+        }
+    }
+
     /** Tail text of [file], capped at [maxBytes] on Dispatchers.IO. */
     suspend fun readTail(file: File, maxBytes: Long): Pair<String, Boolean> =
         repository.readTail(file, maxBytes)
