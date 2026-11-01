@@ -146,6 +146,23 @@ class FileLogTree(
         synchronized(lock) { flushLocked() }
     }
 
+    /**
+     * Begin a NEW log session: flush + close the current writer and switch to
+     * [newSessionId]'s file (opened lazily by the next log line). The previous
+     * session file stops growing at this moment — "finished". Called on every
+     * app OPEN (cold start in Application, re-entry in MainActivity while the
+     * BT foreground service kept the process alive), so each close-open cycle
+     * gets its own file. The crash-context ring is reset with the session.
+     */
+    fun startNewSession(newSessionId: String) {
+        synchronized(lock) {
+            sessionId = newSessionId
+            closeWriterLocked()
+            currentBytes = 0
+            ring.clear()
+        }
+    }
+
     /** Snapshot of the last [ringCapacity] lines (crash context). */
     fun ringSnapshot(): List<String> = synchronized(lock) { ring.toList() }
 

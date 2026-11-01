@@ -153,6 +153,27 @@ class FileLogTreeTest {
         }
     }
 
+    @Test
+    fun `startNewSession finishes the previous file and starts a fresh one`() {
+        Timber.d("first session line")
+        tree.flushNow()
+        val firstFile = logFile
+        val firstLen = firstFile.readText().length
+
+        tree.startNewSession("second-sess")
+        Timber.d("second session line")
+        tree.flushNow()
+
+        val secondFile = File(dir, FileLogTree.sessionFileName("second-sess"))
+        assertTrue("new session file missing", secondFile.exists())
+        assertTrue(secondFile.readText().contains("second session line"))
+        // Previous file is "finished": it stopped growing at the rotation.
+        assertEquals(firstLen, firstFile.readText().length)
+        // Crash-context ring was reset with the session.
+        assertFalse(tree.ringSnapshot().any { it.endsWith("first session line") })
+        assertTrue(tree.ringSnapshot().any { it.endsWith("second session line") })
+    }
+
     // ── Ring buffer + crash dump ─────────────────────────────────────────
 
     @Test
