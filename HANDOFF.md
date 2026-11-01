@@ -67,11 +67,14 @@ adb shell am start -n com.dronegcs.app/.MainActivity
 - `DroneGCSApplication` prints both in the session log header —
   `DroneGCS 1.2.0 (3) debug [c9b4648] | QUALCOMM MK15 | Android 9 | session ...` — so any two
   installs/logs can be compared build-for-build.
-- Current: **1.2.0 (3)** = toolchain batch (`c9b4648`); 1.1.0 (2) = P0 bug-fix batch; 1.0 = pre-convention.
+- Current: **1.3.0 (5)** = log features batch (`f05bd19`: per-session log files +
+  `a09953b`: in-app log manager, §5); 1.2.0 (3)/(4) = toolchain/deps/lint batch (`c9b4648`,
+  (4) = MK15 install build `0e9068e`); 1.1.0 (2) = P0 bug-fix batch; 1.0 = pre-convention.
 
-**Unit tests: 110 total, all green** (`MavlinkProtocolTest` 18, `CommandTest` 13,
-`ZoomSyncStateTest` 13, `PitchSyncStateTest` 10, `HeadingDecodeTest` 10, `FileLogTreeTest` 13,
-`FlightStateTest` 10, `PitchTapStepTest` 4, `SelectionStateTest` 3, `VideoCoordinateMapperTest` 3,
+**Unit tests: 120 total, all green** (`MavlinkProtocolTest` 18, `CommandTest` 13,
+`ZoomSyncStateTest` 13, `PitchSyncStateTest` 10, `HeadingDecodeTest` 10, `FileLogTreeTest` 15,
+`LogFilesRepositoryTest` 8, `FlightStateTest` 10, `PitchTapStepTest` 4, `SelectionStateTest` 3,
+`VideoCoordinateMapperTest` 3,
 `SppWriteWorkerTest` 2, `FrameBufferTest` 7, `BluetoothLinkTest` 3, `RealFrameTest` 1).
 Older docs said "44", "49", "68", "81", "96" — all stale. Coverage is **protocol + logging + zoom
 sync + the extracted SPP write loop + the RX parse pipeline + link-send semantics**:
@@ -165,33 +168,48 @@ neighbour — **superseded, do not rely on it** (§4 and the logs both say 0770)
 - `adb shell "wc -l < FILE"` returns a **CR-terminated** number — `tr -d '\r'` before
   arithmetic, or a `sed -n "$((B+1)),\$p"` range silently breaks (one did, 2026-10-28).
 
-### On-device log files (added 2026-10-28)
+### On-device log files (rewritten 2026-11-01 — one file per app open + in-app manager)
 
-Two ways to read the log — **neither needs the log to be exported first**:
+Two ways to read the logs — **neither needs the log to be exported first**:
 
 **1. On the phone (no PC — owner requirement):** control panel (dock chevron) → **LOG**.
-`LogViewerDialog` lists every file in the log dir (`gcs.log`, `gcs.log.1..4`,
-`crash-*.txt` — dropdown), shows the **tail (last 1 MB) with the newest lines at the
-bottom**, and REFRESH re-reads while the link is live. The 1 MB cap (~20-30 min dense
-logging) keeps the dialog snappy; older content is still on disk.
+`LogViewerDialog` has two tabs:
+- **LIVE** — tail of the current session's file (last 1 MB, newest lines at the bottom),
+  REFRESH re-reads while the link is live (the 1 MB cap ≈ 20-30 min dense logging keeps the
+  dialog snappy; older content is still on disk).
+- **FILES** — the **log manager** (owner request 2026-11-01): every managed log file on disk
+  listed newest-first (name = its open date/time, size, modified time). Tap a row to view its
+  tail. Per-row trash deletes one file; **DELETE ALL (n)** deletes everything except the live
+  session file, behind an AlertDialog confirm. The live session row is tagged `LIVE` and has
+  **no delete button** — the writer holds that file open, and `LogFilesRepository` re-checks
+  the name on every delete as a second guard. Crash dumps are NOT listed (owner choice) —
+  they stay on disk, pullable via adb, newest-5 rule unchanged.
+- **NO auto-prune** (owner decision 2026-11-01): session files accumulate until deleted by
+  hand here. There is no retention cap on session logs — check FILES occasionally on
+  long-lived installs.
 
 **2. From a PC** (full files, grep, histograms):
 
 ```bash
 adb pull /sdcard/Android/data/com.dronegcs.app/files/logs/ ./gcs-logs
-less gcs-logs/gcs.log                       # current file, appended across app runs
-grep -n "MARK" gcs-logs/*.log               # jump to manual bookmarks
-grep "HEARTBEAT: custom_mode" gcs-logs/gcs.log | ...   # mode/gap analysis (see §11.2)
+less gcs-logs/gcs-260101-193042-1b7c.log    # any one session (name = open date/time)
+grep -rn "MARK" gcs-logs/                   # jump to manual bookmarks
+grep "HEARTBEAT: custom_mode" gcs-logs/gcs-2601*.log | ...   # mode/gap analysis (see §11.2)
 ```
 
-- **Location / rotation:** `gcs.log` + `gcs.log.1..4`, 4 MB each (20 MB cap), newest in
-  `gcs.log`. Crash context lives in separate `crash-<session>-<ts>.txt` (stack trace + last
-  200 log lines; newest 5 kept).
+- **Naming / layout (1.3.0+):** one file per app open — `gcs-<session>.log` where
+  `<session>` = `yyMMdd-HHmmss-xxxx` (open date/time + 4 hex digits), e.g.
+  `gcs-261101-193042-1b7c.log`. When a session file reaches 4 MB it is renamed
+  `gcs-<session>-partN.log` (immutable history) and writing continues in a fresh
+  `gcs-<session>.log` — **the base name always identifies the live file** of that session.
+  Legacy builds (≤1.2.x) wrote one shared `gcs.log` + `gcs.log.N`; those files remain on
+  disk, listed in FILES, never written again. Crash context lives in separate
+  `crash-<session>-<ts>.txt` (stack trace + last 200 log lines; newest 5 kept).
 - **Line format** (logcat-like, so grep recipes transfer):
-  `2026-10-28 09:41:24.657 D/ConnectionViewModel: ...` — thread name in `[brackets]` only
-  off the main thread. Every app start re-opens with a
+  `2026-11-01 09:41:24.657 D/ConnectionViewModel: ...` — thread name in `[brackets]` only
+  off the main thread. Every app start opens its own file with a
   `======== DroneGCS <ver> (<code>) <build> | <maker model> | Android <v> | session <id> ========`
-  header line.
+  header line (the header also pins WHICH file a session wrote to).
 - **Level:** file gets DEBUG+ only; `Timber.v` per-frame spam (Ignored/Unhandled, up to ~65/s)
   stays logcat-only. Release logcat is silent — the FILE is the release diagnostic channel.
 - **Redaction (file only, logcat stays raw):** BT MACs keep only the last 2 octets
@@ -199,15 +217,17 @@ grep "HEARTBEAT: custom_mode" gcs-logs/gcs.log | ...   # mode/gap analysis (see 
   kept — logs can contain flight position, treat pulls as sensitive.
 - **MARK button** (collapsible control panel, dock chevron): writes `=== MARK #n (manual) ===`
   + Toast, so a long file can be jumped to the moment a problem was spotted.
-- **Implementation:** `data/logging/FileLogTree.kt` (Timber tree), `CrashLogger.kt`,
-  `LogMarker.kt`; planted in `DroneGCSApplication`; viewer =
-  `ui/components/controls/LogViewerDialog.kt` (opened from the control-panel **LOG** button;
-  file reads on `Dispatchers.IO`, plain `Dialog` — no `scaled()`, dialogs sit outside the
-  `UiScaleContainer`). Level policy lives in the trees — never re-add
+- **Implementation:** `data/logging/FileLogTree.kt` (Timber tree, Hilt singleton via
+  `di/LoggingModule.kt` — Application, writer and manager share one instance),
+  `data/logging/LogFilesRepository.kt` (list / delete / deleteAllExceptLive / readTail, all
+  `Dispatchers.IO`), `data/logging/CrashLogger.kt`, `LogMarker.kt`;
+  `viewmodel/LogFilesViewModel.kt`; UI = `ui/components/controls/LogViewerDialog.kt`
+  (opened from the control-panel **LOG** button; plain `Dialog` — no `scaled()`, dialogs sit
+  outside the `UiScaleContainer`). Level policy lives in the trees — never re-add
   `if (BuildConfig.DEBUG)` at call sites (that pattern was removed 2026-10-28).
 - **Pull BEFORE `adb uninstall`** — logs are app-private and die with the app (same trap as the
   debug/release variant swap). Some OEM/Android builds block `adb shell` access to
-  `Android/data/`; verified working on the G990E (Android 16, 2026-10-28).
+  `Android/data/`; verified working on the A54 (Android 16) and G990E.
 
 ---
 
@@ -231,9 +251,10 @@ ui/components/controls/ControlDock.kt    slim bottom dock: chevron | START | CAN
                                          fades; no echo yet = both faded)
 ui/components/controls/BottomControlPanel.kt  slide-up panel: PID rows, Speed/Target dropdowns,
                                          MARK (manual bookmark) + LOG (in-app log viewer, §5)
-ui/components/controls/LogViewerDialog.kt   on-phone log reader: file dropdown (gcs.log +
-                                         rotated + crash dumps), 1 MB tail, newest line at
-                                         the bottom, REFRESH — the no-PC path (§5)
+ui/components/controls/LogViewerDialog.kt   on-phone log reader + manager: LIVE tail tab +
+                                         FILES manager tab (list/delete/delete-all, live
+                                         file protected), 1 MB tail, newest line at the
+                                         bottom, REFRESH — the no-PC path (§5)
 ui/components/video/VideoSurface.kt      CameraX preview OR Media3 PlayerView (RTSP)
 viewmodel/ConnectionViewModel.kt         connect/disconnect/reconnect, send* wrappers
 data/bluetooth/BluetoothSppService.kt    foreground service, RFCOMM socket, read loop;
@@ -243,8 +264,11 @@ data/bluetooth/BluetoothSppService.kt    foreground service, RFCOMM socket, read
 data/bluetooth/SppWriteWorker.kt         THE single write loop + 5 s stall watchdog (§9c):
                                          never exits on a write error, parks while
                                          disconnected, resumes on reconnect
-data/logging/FileLogTree.kt              Timber tree -> gcs.log (+ .1..4 rotation): DEBUG+ level
-                                         policy, MAC/RTSP redaction, 200-line ring, crash dumps
+data/logging/FileLogTree.kt              Timber tree -> gcs-<session>.log (+ -partN chunks):
+                                         DEBUG+ level policy, MAC/RTSP redaction, 200-line
+                                         ring, crash dumps; Hilt singleton (LoggingModule)
+data/logging/LogFilesRepository.kt       manager backend: list/delete/deleteAll/readTail,
+                                         live file guarded (§5)
 data/logging/CrashLogger.kt              uncaught-exception handler -> crash-*.txt (§5)
 data/logging/LogMarker.kt                MARK button target: === MARK #n === line
 data/mavlink/MavlinkFlightRepository.kt  (580 L) parse/telemetry/command dispatch — the core
