@@ -21,7 +21,7 @@ android {
         // gets installed, and versionName per work batch (patch = fixes only,
         // minor = features/deps/toolchain). The session log header prints both
         // plus GIT_SHA, so any two devices/logs can be compared build-for-build.
-        versionCode = 5
+        versionCode = 6
         versionName = "1.3.0"
 
         // Short git hash of the nested ANDROID_APP repo at build time — two
