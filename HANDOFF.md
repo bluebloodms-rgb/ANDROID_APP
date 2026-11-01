@@ -168,7 +168,7 @@ neighbour — **superseded, do not rely on it** (§4 and the logs both say 0770)
 - `adb shell "wc -l < FILE"` returns a **CR-terminated** number — `tr -d '\r'` before
   arithmetic, or a `sed -n "$((B+1)),\$p"` range silently breaks (one did, 2026-10-28).
 
-### On-device log files (rewritten 2026-11-01 — one file per app open + in-app manager)
+### On-device log files (rewritten 2026-11-01 — one file per app OPEN + checkbox manager, MK15-verified 1.3.0 (6))
 
 Two ways to read the logs — **neither needs the log to be exported first**:
 
@@ -178,12 +178,17 @@ Two ways to read the logs — **neither needs the log to be exported first**:
   REFRESH re-reads while the link is live (the 1 MB cap ≈ 20-30 min dense logging keeps the
   dialog snappy; older content is still on disk).
 - **FILES** — the **log manager** (owner request 2026-11-01): every managed log file on disk
-  listed newest-first (name = its open date/time, size, modified time). Tap a row to view its
-  tail. Per-row trash deletes one file; **DELETE ALL (n)** deletes everything except the live
-  session file, behind an AlertDialog confirm. The live session row is tagged `LIVE` and has
-  **no delete button** — the writer holds that file open, and `LogFilesRepository` re-checks
-  the name on every delete as a second guard. Crash dumps are NOT listed (owner choice) —
-  they stay on disk, pullable via adb, newest-5 rule unchanged.
+  listed newest-first (name = its open date/time, size, modified time). Each row carries a
+  **checkbox** — tick any set of files and **DELETE SELECTED (k)** deletes exactly those
+  behind one confirm dialog; with nothing ticked the button reads **DELETE ALL (n)**
+  (everything except the live session file). Tapping a file name still views its tail and
+  the per-row trash is kept for quick single deletes. The live session row is tagged `LIVE`,
+  its checkbox is disabled and it has **no trash** — the writer holds that file open, and
+  `LogFilesRepository` re-checks the name on EVERY delete path (single / selected / all) as
+  a second guard. Selection clears itself after a delete. Crash dumps are NOT listed (owner
+  choice) — they stay on disk, pullable via adb, newest-5 rule unchanged. The list is a
+  scrollable LazyColumn: with many files the oldest ones sit below the landscape viewport
+  (DELETE ALL (n) always counts them — n = total on disk, verified).
 - **NO auto-prune** (owner decision 2026-11-01): session files accumulate until deleted by
   hand here. There is no retention cap on session logs — check FILES occasionally on
   long-lived installs.
@@ -205,6 +210,22 @@ grep "HEARTBEAT: custom_mode" gcs-logs/gcs-2601*.log | ...   # mode/gap analysis
   Legacy builds (≤1.2.x) wrote one shared `gcs.log` + `gcs.log.N`; those files remain on
   disk, listed in FILES, never written again. Crash context lives in separate
   `crash-<session>-<ts>.txt` (stack trace + last 200 log lines; newest 5 kept).
+- **One session = one app OPEN, not one process** (fixed 2026-11-01, owner-reported: a
+  close-open cycle produced no second file): pressing BACK / swipe-away finishes the
+  Activity but the Bluetooth foreground service keeps the process — and thus the old
+  writer — alive, so the open is keyed to `MainActivity` launches via
+  `data/logging/LogSessions.kt`: every FRESH launch (`savedInstanceState == null`) calls
+  `LogSessions.onMainActivityCreate` → `FileLogTree.startNewSession()`, which flushes +
+  closes the previous writer (the old file FINISHES growing at that instant), swaps the
+  session id, resets the crash ring and stamps a new header — a real close-open cycle gets
+  a new file even inside one process. Configuration recreations (`savedInstanceState !=
+  null`) are NOT an open and never rotate; HOME-then-reopen also does not (the Activity was
+  never finished — that is one continuous session by design; close-open = BACK/recents
+  first). Cold starts rotate in `DroneGCSApplication.onCreate`; because the launcher
+  Activity's first onCreate belongs to that SAME launch, `LogSessions` arms a 15 s one-shot
+  suppress window at process start that the Activity's fresh-create consumes — cold start
+  makes exactly ONE file, and a service restart with no Activity lets the window expire so
+  the next real open still rotates (fix for cold starts creating two files, 2026-11-01).
 - **Line format** (logcat-like, so grep recipes transfer):
   `2026-11-01 09:41:24.657 D/ConnectionViewModel: ...` — thread name in `[brackets]` only
   off the main thread. Every app start opens its own file with a
@@ -219,12 +240,22 @@ grep "HEARTBEAT: custom_mode" gcs-logs/gcs-2601*.log | ...   # mode/gap analysis
   + Toast, so a long file can be jumped to the moment a problem was spotted.
 - **Implementation:** `data/logging/FileLogTree.kt` (Timber tree, Hilt singleton via
   `di/LoggingModule.kt` — Application, writer and manager share one instance),
-  `data/logging/LogFilesRepository.kt` (list / delete / deleteAllExceptLive / readTail, all
-  `Dispatchers.IO`), `data/logging/CrashLogger.kt`, `LogMarker.kt`;
+  `data/logging/LogSessions.kt` (open-lifecycle: rotation entry points + cold-start
+  dedupe window, shared by Application and MainActivity),
+  `data/logging/LogFilesRepository.kt` (list / delete / deleteAllExceptLive /
+  deleteSelected / readTail, all `Dispatchers.IO`),
+  `data/logging/CrashLogger.kt`, `LogMarker.kt`;
   `viewmodel/LogFilesViewModel.kt`; UI = `ui/components/controls/LogViewerDialog.kt`
   (opened from the control-panel **LOG** button; plain `Dialog` — no `scaled()`, dialogs sit
   outside the `UiScaleContainer`). Level policy lives in the trees — never re-add
   `if (BuildConfig.DEBUG)` at call sites (that pattern was removed 2026-10-28).
+- **Verified end-to-end on the MK15** (2026-11-01, 1.3.0 (6) [8fe6296]): cold start →
+  exactly ONE new file; BACK (process 10557 survived) → relaunch → new
+  `gcs-...-152947-44d7.log` while the previous file froze (12145 → 12145 B over 10 s);
+  FILES rows render checkboxes (live row amber + `LIVE`, disabled checkbox, no trash),
+  ticking two rows flipped the bottom button to DELETE SELECTED (2) → "Delete 2 selected
+  log files?" confirm → exactly those two vanished from disk, ticks auto-cleared and the
+  button returned to DELETE ALL (2).
 - **Pull BEFORE `adb uninstall`** — logs are app-private and die with the app (same trap as the
   debug/release variant swap). Some OEM/Android builds block `adb shell` access to
   `Android/data/`; verified working on the A54 (Android 16) and G990E.
@@ -686,7 +717,10 @@ first confirming the responder exists on the vehicle.
    saved URL raises the failure snackbar and reddens the chip). The overlay/dialog wording is
    now **"Loading…"** (was "Buffering…", user request 2026-10-13).
 5. **`Push` the branch** — `origin/android-gcs-bootstrap-77e8a` exists and is in sync; pushing
-   needs credentials.
+   needs credentials (`gh auth login -h github.com` — token was invalid as of 2026-11-01).
+   Also still to do: install 1.3.0 (6) on the A54 (RZCW405PT1B — unplugged during the build;
+   §5 label/rotation + checkbox behaviour is the same code path, a quick open-open-check
+   suffices there).
 6. Optional / user-driven: send PID values with START (currently display-only); landscape tuning;
    night colours; haptics on ARM/TAKEOFF confirm; restore anything lost with the Settings screen.
 7. **Jetson-side zoom lock (§7):** during tracking the vehicle re-asserts its own zoom over
@@ -832,11 +866,13 @@ Lower-risk cleanups, any time:
 
 ## 15. Git state
 
-- Branch `android-gcs-bootstrap-77e8a`, **74 commits ahead of `origin`** as of 2026-11-01
-  ~14:40 — SPP TX robustness (§9c) + zoom sync (§7) + MK15/live-test docs + the 2026-10-28
+- Branch `android-gcs-bootstrap-77e8a`, **79 commits ahead of `origin`** as of 2026-11-01
+  ~15:40 — SPP TX robustness (§9c) + zoom sync (§7) + MK15/live-test docs + the 2026-10-28
   P0 bug-hunt batch (§9d) + the 2026-11-01 log-features batch (§5: per-session files +
-  in-app manager, 1.3.0 (5); session commits `f05bd19` `a09953b` `c5ff27c` `c5aa964`,
-  A54/Android-16 + MK15/Android-9 checked)
+  in-app manager, 1.3.0 (5); commits `f05bd19` `a09953b` `c5ff27c` `c5aa964` `26e0d24`)
+  + the 1.3.0 (6) follow-up fixes (§5: session-per-open — close-open rotates even though
+  the BT service keeps the process alive — plus FILES checkbox multi-select; commits
+  `42db788` `73c1467` `c0f3952` `8fe6296`, MK15/Android-9 verified)
   (re-measure with `git log --oneline origin/android-gcs-bootstrap-77e8a..HEAD` — this count
   goes stale). Remote:
   `https://github.com/bluebloodms-rgb/ANDROID_APP.git` (pushing needs credentials —
