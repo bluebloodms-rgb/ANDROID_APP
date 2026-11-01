@@ -27,7 +27,7 @@ class DroneGCSApplication : Application() {
         // this app-open's file: gcs-<session>.log (MainActivity re-opens a
         // session per launch when the process is still alive — see there).
         Timber.plant(fileTree)
-        LogSessions.open(fileTree)
+        LogSessions.onProcessStart(fileTree)
 
         // Live adb workflow unchanged: logcat mirror only in debug builds.
         if (BuildConfig.DEBUG) {

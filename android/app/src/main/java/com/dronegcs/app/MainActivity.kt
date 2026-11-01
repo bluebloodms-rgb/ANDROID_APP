@@ -35,10 +35,12 @@ class MainActivity : ComponentActivity() {
         // so re-launching lands here in the SAME process. A fresh launch
         // (savedInstanceState == null — not a configuration-change
         // recreation) finishes the previous session file and starts a new
-        // one; cold starts already did it in DroneGCSApplication.onCreate.
-        if (savedInstanceState == null) {
-            LogSessions.open(fileTree)
-        }
+        // one; on a cold start DroneGCSApplication.onCreate already did it
+        // for this same launch, and LogSessions dedupes the pair.
+        LogSessions.onMainActivityCreate(
+            fileTree,
+            isFreshLaunch = savedInstanceState == null
+        )
 
         setContent {
             DroneGCSTheme {
