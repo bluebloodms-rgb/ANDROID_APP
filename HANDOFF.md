@@ -71,6 +71,11 @@ adb shell am start -n com.dronegcs.app.nolog/.MainActivity    # NoLog
   **"Drone GCS NoLog"** (`src/nolog/res/values/strings.xml` override), versionName suffixed
   `-nolog`; file logging, crash dumps and LOG/MARK are compiled off via `BuildConfig.LOGGING`
   (see §5). Flavor dimension `logging` in `app/build.gradle.kts`.
+  **Release artifact (2026-11-02):** `apk/nolog/release/app-nolog-release.apk` — **5.8 MB**
+  (R8 + shrinking strip every dead logging branch: the debug NoLog APK is ~25 MB), signed
+  with the store key (§13 keystore). Same version stamp as the debug NoLog (`1.3.0-nolog (7)`);
+  debug and release REPLACE each other (same id), and per convention each new **install** of
+  this flavor bumps its versionCode.
 
 **Version convention (2026-10-28, owner request "set version numbers so I can compare builds"):**
 - **Bump `versionCode` on EVERY build that gets installed**; `versionName` per work batch
@@ -755,7 +760,10 @@ first confirming the responder exists on the vehicle.
    overnight). Device checks wanted for NoLog: label renders "Drone GCS NoLog" side-by-side
    with "Drone GCS"; the panel has no MARK/LOG buttons; zero files (not even an empty
    logs dir) under `/Android/data/com.dronegcs.app.nolog/` after opening and flying; the
-   full app keeps logging normally.
+   full app keeps logging normally. **A release NoLog APK also exists** (2026-11-02,
+   `app-nolog-release.apk`, 5.8 MB, store-signed) — for handing the controller to third
+   parties use THAT one: release plants no tree (no logcat channel at all) and R8 stripped
+   every dead logging branch from the code.
 6. Optional / user-driven: send PID values with START (currently display-only); landscape tuning;
    night colours; haptics on ARM/TAKEOFF confirm; restore anything lost with the Settings screen.
 7. **Jetson-side zoom lock (§7):** during tracking the vehicle re-asserts its own zoom over
