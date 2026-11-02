@@ -49,35 +49,53 @@ JDK from GitHub Adoptium. `/tmp` is wiped on sandbox reset — `~/.gradle`, the 
 cd /home/mohammad/Desktop/ai-priject-folder/ANDROID_APP/android
 export JAVA_HOME=/home/mohammad/jdk17
 
-./gradlew :app:testDebugUnitTest        # 110 tests
-./gradlew :app:assembleDebug            # → app/build/outputs/apk/debug/app-debug.apk   (~24 MB)
-./gradlew :app:assembleRelease          # release-signed, R8 minified                     (~5.7 MB)
-./gradlew :app:compileDebugKotlin --offline -q   # fast syntax check; exit 0 = OK
+# ONE Gradle daemon at a time (9.6 GB RAM machine — kotlin in-process, workers 2).
+# 2026-11-02: the two product flavors REPLACED the old unflavored tasks —
+# `testDebugUnitTest` / `assembleDebug` no longer exist.
+./gradlew :app:testFullDebugUnitTest                 # 128 tests (full debug)
+./gradlew :app:assembleFullDebug                     # full  → apk/full/debug/app-full-debug.apk   (~25 MB)
+./gradlew :app:assembleNologDebug                    # NoLog → apk/nolog/debug/app-nolog-debug.apk (~25 MB, side-by-side id)
+./gradlew :app:assembleFullRelease                   # release: signed, R8-minified (per flavor: …NologRelease)
+./gradlew :app:compileFullDebugKotlin --offline -q   # fast syntax check; exit 0 = OK
 
-adb install -r app/build/outputs/apk/debug/app-debug.apk
-adb install -r app/build/outputs/apk/release/app-release.apk   # uninstall debug first (sig mismatch)
-adb shell am start -n com.dronegcs.app/.MainActivity
+adb install -r app/build/outputs/apk/full/debug/app-full-debug.apk
+adb install -r app/build/outputs/apk/nolog/debug/app-nolog-debug.apk   # installs AS A SECOND APP
+adb shell am start -n com.dronegcs.app/.MainActivity          # full
+adb shell am start -n com.dronegcs.app.nolog/.MainActivity    # NoLog
 ```
+
+**Two flavors (2026-11-02, owner request "a version without logger and mark, named clearly"):**
+- **full** — `com.dronegcs.app`, label **"Drone GCS"**, `BuildConfig.LOGGING = true`; identical
+  to everything above (logger, manager, MARK). Nothing was removed from it.
+- **nolog** — **side-by-side install** under `com.dronegcs.app.nolog`, launcher label
+  **"Drone GCS NoLog"** (`src/nolog/res/values/strings.xml` override), versionName suffixed
+  `-nolog`; file logging, crash dumps and LOG/MARK are compiled off via `BuildConfig.LOGGING`
+  (see §5). Flavor dimension `logging` in `app/build.gradle.kts`.
 
 **Version convention (2026-10-28, owner request "set version numbers so I can compare builds"):**
 - **Bump `versionCode` on EVERY build that gets installed**; `versionName` per work batch
-  (patch = fixes only, minor = features/deps/toolchain).
+  (patch = fixes only, minor = features/deps/toolchain). **Per flavor:** the variants are
+  separate installs (different ids), so each carries its own versionCode stream; `nolog`
+  starts at 7 vs full's 6.
 - `BuildConfig.GIT_SHA` (short hash of this nested repo, `"nogit"` fallback) is baked at build
   time via a `ProcessBuilder("git", "rev-parse")` call in `app/build.gradle.kts`.
-- `DroneGCSApplication` prints both in the session log header —
-  `DroneGCS 1.2.0 (3) debug [c9b4648] | QUALCOMM MK15 | Android 9 | session ...` — so any two
-  installs/logs can be compared build-for-build.
-- Current: **1.3.0 (5)** = log features batch (`f05bd19`: per-session log files +
-  `a09953b`: in-app log manager, §5); 1.2.0 (3)/(4) = toolchain/deps/lint batch (`c9b4648`,
-  (4) = MK15 install build `0e9068e`); 1.1.0 (2) = P0 bug-fix batch; 1.0 = pre-convention.
+- `DroneGCSApplication` prints both in the session log header (full flavor) —
+  `DroneGCS 1.3.0 (6) debug [8fe6296] | QUALCOMM MK15 | Android 9 | session ...` — so any two
+  installs/logs can be compared build-for-build. NoLog has no files, so → **Settings → Apps**
+  shows `1.3.0-nolog (7)` there instead.
+- Current: **full = 1.3.0 (6)** = log features batch (1.3.0 (5): per-session files
+  `f05bd19` + in-app manager `a09953b`) + close-open fix and checkbox manager
+  (`42db788` `73c1467` `c0f3952` `8fe6296`, MK15-verified); **nolog = 1.3.0-nolog (7)**
+  `fa44669`/`e6b76cc` = same code minus logger/MARK. 1.2.0 (3)/(4) = toolchain batch;
+  1.1.0 (2) = P0 bug-fix batch; 1.0 = pre-convention.
 
-**Unit tests: 120 total, all green** (`MavlinkProtocolTest` 18, `CommandTest` 13,
-`ZoomSyncStateTest` 13, `PitchSyncStateTest` 10, `HeadingDecodeTest` 10, `FileLogTreeTest` 15,
-`LogFilesRepositoryTest` 8, `FlightStateTest` 10, `PitchTapStepTest` 4, `SelectionStateTest` 3,
-`VideoCoordinateMapperTest` 3,
-`SppWriteWorkerTest` 2, `FrameBufferTest` 7, `BluetoothLinkTest` 3, `RealFrameTest` 1).
-Older docs said "44", "49", "68", "81", "96" — all stale. Coverage is **protocol + logging + zoom
-sync + the extracted SPP write loop + the RX parse pipeline + link-send semantics**:
+**Unit tests: 128 total, all green** (`:app:testFullDebugUnitTest`; MavlinkProtocolTest 18,
+FileLogTreeTest 16, CommandTest 13, ZoomSyncStateTest 13, FlightStateTest 10,
+HeadingDecodeTest 10, PitchSyncStateTest 10, LogFilesRepositoryTest 9, LogSessionsTest 6,
+FrameBufferTest 7, PitchTapStepTest 4, SelectionStateTest 3, VideoCoordinateMapperTest 3,
+BluetoothLinkTest 3, SppWriteWorkerTest 2, RealFrameTest 1).
+Older docs said "44", "49", … "120", "127" — all stale. Coverage is **protocol + logging +
+zoom sync + the extracted SPP write loop + the RX parse pipeline + link-send semantics**:
 `SppWriteWorkerTest` covers the write worker's error-survival and stall watchdog;
 `FrameBufferTest`/`MavlinkProtocolTest` cover the zero-copy parse pipeline (§9d);
 `BluetoothLinkTest` pins "sendRaw = false while not Connected" (§9d);
@@ -171,6 +189,18 @@ neighbour — **superseded, do not rely on it** (§4 and the logs both say 0770)
 ### On-device log files (rewritten 2026-11-01 — one file per app OPEN + checkbox manager, MK15-verified 1.3.0 (6))
 
 Two ways to read the logs — **neither needs the log to be exported first**:
+
+**NoLog variant (owner request 2026-11-02, "a version without logger and mark, named
+clearly"):** the `nolog` product flavor has **NO logging at all** — no session files, no
+crash dumps, no MARK button, no LOG panel. It installs SIDE-BY-SIDE with the logging app
+under its own applicationId `com.dronegcs.app.nolog`, launcher label **"Drone GCS NoLog"**
+(app_name string override in `src/nolog/res`), versionName `1.3.0-nolog`, own versionCode
+stream (starts at 7). The gate is one constant, `BuildConfig.LOGGING` (false there): the
+Application plants nothing (Timber no-ops; debug builds still get a logcat-only DebugTree),
+MainActivity skips the rotation, the control panel hides MARK+LOG, and `di/LoggingModule`
+points the tree at an app-internal path so NOT EVEN an empty external logs folder is
+created. Everything non-logging (BT, MAVLink, RTSP, START/CANCEL, settings) is identical to
+full. Inspect with `run-as com.dronegcs.app.nolog` (different data dir).
 
 **1. On the phone (no PC — owner requirement):** control panel (dock chevron) → **LOG**.
 `LogViewerDialog` has two tabs:
@@ -720,7 +750,12 @@ first confirming the responder exists on the vehicle.
    needs credentials (`gh auth login -h github.com` — token was invalid as of 2026-11-01).
    Also still to do: install 1.3.0 (6) on the A54 (RZCW405PT1B — unplugged during the build;
    §5 label/rotation + checkbox behaviour is the same code path, a quick open-open-check
-   suffices there).
+   suffices there) and install/verify the **NoLog build** (`1.3.0-nolog` (7) `e6b76cc` —
+   built and aapt2-verified but NOT device-verified: the MK15 was unplugged from USB
+   overnight). Device checks wanted for NoLog: label renders "Drone GCS NoLog" side-by-side
+   with "Drone GCS"; the panel has no MARK/LOG buttons; zero files (not even an empty
+   logs dir) under `/Android/data/com.dronegcs.app.nolog/` after opening and flying; the
+   full app keeps logging normally.
 6. Optional / user-driven: send PID values with START (currently display-only); landscape tuning;
    night colours; haptics on ARM/TAKEOFF confirm; restore anything lost with the Settings screen.
 7. **Jetson-side zoom lock (§7):** during tracking the vehicle re-asserts its own zoom over
@@ -866,13 +901,15 @@ Lower-risk cleanups, any time:
 
 ## 15. Git state
 
-- Branch `android-gcs-bootstrap-77e8a`, **79 commits ahead of `origin`** as of 2026-11-01
-  ~15:40 — SPP TX robustness (§9c) + zoom sync (§7) + MK15/live-test docs + the 2026-10-28
+- Branch `android-gcs-bootstrap-77e8a`, **82 commits ahead of `origin`** as of 2026-11-02
+  ~08:30 — SPP TX robustness (§9c) + zoom sync (§7) + MK15/live-test docs + the 2026-10-28
   P0 bug-hunt batch (§9d) + the 2026-11-01 log-features batch (§5: per-session files +
   in-app manager, 1.3.0 (5); commits `f05bd19` `a09953b` `c5ff27c` `c5aa964` `26e0d24`)
   + the 1.3.0 (6) follow-up fixes (§5: session-per-open — close-open rotates even though
   the BT service keeps the process alive — plus FILES checkbox multi-select; commits
-  `42db788` `73c1467` `c0f3952` `8fe6296`, MK15/Android-9 verified)
+  `42db788` `73c1467` `c0f3952` `8fe6296`, MK15/Android-9 verified) + the 2026-11-02
+  full/nolog flavor split (§3/§5: `nolog` = side-by-side "Drone GCS NoLog",
+  logger + MARK compiled off; commits `fa44669` `e6b76cc`)
   (re-measure with `git log --oneline origin/android-gcs-bootstrap-77e8a..HEAD` — this count
   goes stale). Remote:
   `https://github.com/bluebloodms-rgb/ANDROID_APP.git` (pushing needs credentials —
