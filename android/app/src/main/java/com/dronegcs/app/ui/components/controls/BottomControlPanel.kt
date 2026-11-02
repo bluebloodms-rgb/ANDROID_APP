@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import com.dronegcs.app.BuildConfig
 import com.dronegcs.app.ui.components.hud.ChamferShape
 import com.dronegcs.app.ui.theme.TextPrimary
 import androidx.compose.foundation.border
@@ -97,6 +98,8 @@ class PidFieldsState {
  *   Row 2: PID inputs THRUST (t,dt,lt) + SERVO (s,ds,ls)
  *   Row 3: Speed dropdown (12/19/22) + Target dropdown (Person/Car/Balloon/UAV, with icons)
  *          + MARK (manual bookmark into the on-device log file) + LOG (read the log on-phone)
+ *          — MARK and LOG only in the logging (full) flavor; the NoLog build
+ *          has neither (owner request 2026-11-02, BuildConfig.LOGGING=false).
  *
  * START/CANCEL/MANUAL/AUTO live in the always-visible ControlDock (no duplicates here),
  * and the panel is scrollable + never clipped: it slides in above the dock on the main screen.
@@ -187,22 +190,26 @@ fun BottomControlPanel(
                     connectionViewModel = connectionViewModel,
                     selection = selection
                 )
-                // Manual log bookmark: writes === MARK #n === into gcs.log so
-                // a long file can be jumped to the moment a problem was seen.
-                MarkButton()
-                // Read the on-device log WITHOUT a PC (owner requirement).
-                OutlinedButton(
-                    onClick = { showLogViewer = true },
-                    modifier = Modifier.height(38.dp),
-                    shape = ChamferShape(6.dp)
-                ) {
-                    Text(
-                        text = "LOG",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 10.sp,
-                        color = AvionicsAmber
-                    )
+                if (BuildConfig.LOGGING) {
+                    // Manual log bookmark: writes === MARK #n === into gcs.log
+                    // so a long file can be jumped to the moment a problem
+                    // was seen. NoLog flavor: no logger, no MARK (owner
+                    // request 2026-11-02).
+                    MarkButton()
+                    // Read the on-device log WITHOUT a PC (owner requirement).
+                    OutlinedButton(
+                        onClick = { showLogViewer = true },
+                        modifier = Modifier.height(38.dp),
+                        shape = ChamferShape(6.dp)
+                    ) {
+                        Text(
+                            text = "LOG",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp,
+                            color = AvionicsAmber
+                        )
+                    }
                 }
             }
         }

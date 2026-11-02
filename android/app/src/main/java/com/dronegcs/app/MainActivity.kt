@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.dronegcs.app.BuildConfig
 import com.dronegcs.app.data.logging.FileLogTree
 import com.dronegcs.app.data.logging.LogSessions
 import com.dronegcs.app.ui.navigation.AppNavHost
@@ -36,11 +37,14 @@ class MainActivity : ComponentActivity() {
         // (savedInstanceState == null — not a configuration-change
         // recreation) finishes the previous session file and starts a new
         // one; on a cold start DroneGCSApplication.onCreate already did it
-        // for this same launch, and LogSessions dedupes the pair.
-        LogSessions.onMainActivityCreate(
-            fileTree,
-            isFreshLaunch = savedInstanceState == null
-        )
+        // for this same launch, and LogSessions dedupes the pair. Skipped in
+        // the NoLog flavor: nothing is planted, so there is no file to rotate.
+        if (BuildConfig.LOGGING) {
+            LogSessions.onMainActivityCreate(
+                fileTree,
+                isFreshLaunch = savedInstanceState == null
+            )
+        }
 
         setContent {
             DroneGCSTheme {
