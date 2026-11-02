@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Flavor override (owner request 2026-11-02): the no-logger build must
+         be unmistakable on the launcher and in Settings → Apps — it has no
+         log files, no crash dumps and no MARK/LOG panel (BuildConfig.LOGGING
+         = false), so it can be told apart from the full "Drone GCS" at a
+         glance on the home screen. -->
+    <string name="app_name">Drone GCS NoLog</string>
+</resources>

@@ -50,6 +50,31 @@ android {
         }
     }
 
+    // ─── Product flavors: the on-device logger is optional ───────────────
+    // Owner request 2026-11-02: a clearly-named variant with NO logger and
+    // NO MARK button. "full" = everything as documented in HANDOFF §5;
+    // "nolog" installs SIDE-BY-SIDE (applicationId .nolog, launcher label
+    // "Drone GCS NoLog" via src/nolog/res) and compiles the file logging
+    // OUT via BuildConfig.LOGGING: no session files, no crash dumps, no
+    // LOG/MARK UI. Debug builds of the nolog flavor keep logcat-only.
+    // Version convention §3 per installed variant: nolog carries the NEXT
+    // versionCode (7) — it ships as its own install, stamped in the app list.
+    flavorDimensions += "logging"
+    productFlavors {
+        create("full") {
+            dimension = "logging"
+            buildConfigField("boolean", "LOGGING", "true")
+        }
+        create("nolog") {
+            dimension = "logging"
+            applicationIdSuffix = ".nolog"
+            versionCode = 7
+            versionName = "1.3.0"
+            versionNameSuffix = "-nolog"
+            buildConfigField("boolean", "LOGGING", "false")
+        }
+    }
+
     signingConfigs {
         create("release") {
             val props = Properties().apply {
