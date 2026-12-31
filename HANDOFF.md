@@ -751,9 +751,11 @@ first confirming the responder exists on the vehicle.
    loading with a spinning icon, red = error — the red state IS bench-verified: an unreachable
    saved URL raises the failure snackbar and reddens the chip). The overlay/dialog wording is
    now **"Loading…"** (was "Buffering…", user request 2026-10-13).
-5. **`Push` the branch** — `origin/android-gcs-bootstrap-77e8a` exists and is in sync; pushing
-   needs credentials (`gh auth login -h github.com` — token was invalid as of 2026-11-01).
-   Also still to do: install 1.3.0 (6) on the A54 (RZCW405PT1B — unplugged during the build;
+5. **`Push` the branch** — **DONE 2026-11-02**: `android-gcs-bootstrap-77e8a` pushed
+   (`5faa19e..ccefca6`, 84 commits) and in sync; origin's push URL switched to SSH, so
+   `git push` works without `gh` (the `gh` CLI keyring token is still invalid — only
+   `gh`-based API commands need `gh auth login`).
+   Still to do: install 1.3.0 (6) on the A54 (RZCW405PT1B — unplugged during the build;
    §5 label/rotation + checkbox behaviour is the same code path, a quick open-open-check
    suffices there) and install/verify the **NoLog build** (`1.3.0-nolog` (7) `e6b76cc` —
    built and aapt2-verified but NOT device-verified: the MK15 was unplugged from USB
@@ -909,20 +911,24 @@ Lower-risk cleanups, any time:
 
 ## 15. Git state
 
-- Branch `android-gcs-bootstrap-77e8a`, **82 commits ahead of `origin`** as of 2026-11-02
-  ~08:30 — SPP TX robustness (§9c) + zoom sync (§7) + MK15/live-test docs + the 2026-10-28
-  P0 bug-hunt batch (§9d) + the 2026-11-01 log-features batch (§5: per-session files +
+- Branch `android-gcs-bootstrap-77e8a`, **IN SYNC with `origin` at `ccefca6`** (2026-11-02:
+  pushed the 84 commits accumulated on top of the old remote tip `5faa19e`, 2026-09-16):
+  SPP TX robustness (§9c) + zoom sync (§7) + MK15/live-test docs + the 2026-10-28 P0
+  bug-hunt batch (§9d) + the 2026-11-01 log-features batch (§5: per-session files +
   in-app manager, 1.3.0 (5); commits `f05bd19` `a09953b` `c5ff27c` `c5aa964` `26e0d24`)
   + the 1.3.0 (6) follow-up fixes (§5: session-per-open — close-open rotates even though
   the BT service keeps the process alive — plus FILES checkbox multi-select; commits
   `42db788` `73c1467` `c0f3952` `8fe6296`, MK15/Android-9 verified) + the 2026-11-02
   full/nolog flavor split (§3/§5: `nolog` = side-by-side "Drone GCS NoLog",
-  logger + MARK compiled off; commits `fa44669` `e6b76cc`)
-  (re-measure with `git log --oneline origin/android-gcs-bootstrap-77e8a..HEAD` — this count
-  goes stale). Remote:
-  `https://github.com/bluebloodms-rgb/ANDROID_APP.git` (pushing needs credentials —
-  `gh auth login -h github.com` first, then ask before pushing).
-- `just_slider_pitch` is fully merged (35 commits behind, 0 ahead).
+  logger + MARK compiled off; commits `fa44669` `e6b76cc`).
+  Remote: `https://github.com/bluebloodms-rgb/ANDROID_APP.git` — fetch stays HTTPS (public
+  repo), **push URL is SSH** (`git@github.com:bluebloodms-rgb/ANDROID_APP.git`, key
+  registered as `bluebloodms-rgb`; set 2026-11-02) because the `gh` CLI keyring token is
+  invalid. Re-measure drift with `git log --oneline origin/android-gcs-bootstrap-77e8a..HEAD`.
+- `just_slider_pitch` and `master` on the remote carry unrelated commits from the GitHub
+  side: `origin/just_slider_pitch` = `f403dd4` (2026-09-02, PR #1 merge — NOT in this
+  branch) and `origin/master` has later release-workflow commits (`c510195` 2026-11-11).
+  Do NOT force-push either — only `android-gcs-bootstrap-77e8a` is this session's branch.
 - The parent directory tracks `ANDROID_APP` as a gitlink with **no `.gitmodules`** and has no
   remote of its own — the nested repo is the real one. The parent's gitlink is bumped after
   HANDOFF updates (last bump in the parent repo).
